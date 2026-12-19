@@ -497,20 +497,16 @@ namespace EcoGuardian
             GUI.color = Color.white;
         }
 
-        public void DrawStageStream(Func<V, Vector2> toScreen, int stage)
+        public static Color TowerAffinityColor(TowerKind kind)
         {
-            if (stage != 2) return;
-            EnsureTextures();
-            // Shimmering forest stream running along the lower-left and mid-lower edge
-            V[] stream = { new V(-0.8f, 6.2f), new V(2.4f, 6.4f), new V(5.5f, 8.2f), new V(10.5f, 9.3f), new V(15.5f, 9.8f) };
-            for (int i = 1; i < stream.Length; i++)
+            switch (kind)
             {
-                var a = toScreen(stream[i - 1]);
-                var b = toScreen(stream[i]);
-                DrawThickSegment(a, b, 30f, new Color(0.07f, 0.19f, 0.22f, 0.65f));
-                DrawThickSegment(a, b, 20f, new Color(0.16f, 0.44f, 0.52f, 0.72f));
-                float shimmer = 0.5f + 0.5f * Mathf.Sin(uiTime * 2.5f + i);
-                DrawThickSegment(a, b, 7f, new Color(0.45f, 0.85f, 0.88f, 0.22f + shimmer * 0.18f));
+                case TowerKind.Thorn: return new Color(0.56f, 0.92f, 0.50f);
+                case TowerKind.Frost: return new Color(0.46f, 0.88f, 1.00f);
+                case TowerKind.Bloom: return new Color(0.98f, 0.82f, 0.36f);
+                case TowerKind.Bomb: return new Color(1.00f, 0.58f, 0.28f);
+                case TowerKind.Poison: return new Color(0.68f, 0.96f, 0.42f);
+                default: return new Color(0.56f, 0.90f, 0.68f);
             }
         }
 

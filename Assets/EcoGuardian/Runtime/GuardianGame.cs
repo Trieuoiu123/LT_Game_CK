@@ -11,12 +11,13 @@ namespace EcoGuardian
     {
         const float Width = 1600, Height = 1000, Cell = 56, BX = 48, BY = 190;
         readonly Dictionary<string, Texture2D> art = new Dictionary<string, Texture2D>();
-        readonly Dictionary<string, AudioClip> audioCache = new Dictionary<string, AudioClip>();
         readonly Dictionary<EnemyKind, Texture2D> enemyTexCache = new Dictionary<EnemyKind, Texture2D>();
         readonly GuardianVfx vfx = new GuardianVfx();
+        readonly PathRenderer pathRenderer = new PathRenderer();
+        readonly BuildPadView buildPadView = new BuildPadView();
+        readonly BattlefieldHud hud = new BattlefieldHud();
 
         readonly string[] towerNames = { "Cây Gai", "Nấm Băng", "Hoa Sinh Khí", "Quả Nổ", "Cây Độc" };
-        readonly string[] towerHints = { "Sát thương đơn • tầm 3", "Làm chậm • đóng băng", "Sinh Khí mỗi 10 giây", "Bẫy diện rộng • ô vàng", "Độc xuyên giáp • tầm 3" };
         readonly string[] skillNames = { "Mưa Rừng", "Rễ Đại Ngàn", "Sức Mạnh Cổ Thụ" };
         readonly string[] enemySprites = { "enemy_scout", "enemy_lumber", "enemy_drone", "enemy_bulldozer", "enemy_jammer", "enemy_heavy", "enemy_toxic", "enemy_fire", "enemy_titan" };
         readonly string[] towerSprites = { "thorn", "frost", "bloom", "bomb", "poison" };
@@ -32,7 +33,9 @@ namespace EcoGuardian
         int introStep = -1;
         float menuTime;
         int lastKills, lastWave;
+        Phase lastState = Phase.Prepare;
         AudioSource music, sound;
+        AudioBank audioBank;
         string saveWarning = "";
         float warningTimer;
 
@@ -68,10 +71,7 @@ namespace EcoGuardian
             {
                 if (TryReadSaveFile(savePath + ".bak", out var backup))
                 {
-                    try
-                    {
-                        File.WriteAllText(savePath, JsonUtility.ToJson(backup, true));
-                    }
+                    try { File.WriteAllText(savePath, JsonUtility.ToJson(backup, true)); }
                     catch { /* Keep recovered state even if disk write fails */ }
                     warning = "Đã khôi phục tiến trình từ bản sao lưu (.bak).";
                     return backup;
@@ -109,8 +109,11 @@ namespace EcoGuardian
             save = LoadSaveFromDisk(SavePath, out saveWarning);
             if (!string.IsNullOrEmpty(saveWarning)) warningTimer = 6f;
 
+            // Keep exactly two AudioSource components (required by SceneSmokeTests).
             music = gameObject.AddComponent<AudioSource>();
             sound = gameObject.AddComponent<AudioSource>();
+            audioBank = new AudioBank(sound);
+            audioBank.SetEnabled(save.sfx);
             music.clip = Resources.Load<AudioClip>("Audio/forest");
             music.loop = true;
             music.volume = 0.45f;
@@ -118,6 +121,7 @@ namespace EcoGuardian
 
             screen = entryScreen;
             game = new Simulation(Campaign.Create(1), save);
+            lastState = game.State;
             vfx.Reset(1);
 
             var cam = Camera.main;
@@ -130,6 +134,12 @@ namespace EcoGuardian
                 cameraObject.AddComponent<AudioListener>();
             }
             cam.backgroundColor = new Color(0.025f, 0.08f, 0.075f);
+        }
+
+        void OnDestroy()
+        {
+            pathRenderer.Dispose();
+            buildPadView.Dispose();
         }
 
         void Persist()
@@ -151,17 +161,6 @@ namespace EcoGuardian
             }
         }
 
-        void Cue(string name)
-        {
-            if (!save.sfx) return;
-            if (!audioCache.TryGetValue(name, out var clip))
-            {
-                clip = Resources.Load<AudioClip>("Audio/" + name);
-                audioCache[name] = clip;
-            }
-            if (clip != null) sound.PlayOneShot(clip);
-        }
-
         void Update()
         {
             float unscaled = Time.unscaledDeltaTime;
@@ -178,13 +177,12 @@ namespace EcoGuardian
                     if (showHelp) showHelp = false;
                     else if (showSettings) showSettings = false;
                     else if (choosing >= 0 || skill >= 0 || selected != null) { choosing = -1; skill = -1; selected = null; }
-                    else game.TogglePause();
+                    else { game.TogglePause(); audioBank.PlayUiClick(); }
                 }
                 if (Input.GetMouseButtonDown(1)) { choosing = -1; skill = -1; selected = null; }
 
                 HandleHotkeys();
 
-                // Fixed-size substeps keep spawn cadence/status integration stable on frame hitches.
                 float remaining = Mathf.Min(unscaled, 0.25f);
                 float simDelta = 0f;
                 while (remaining > 0)
@@ -201,8 +199,17 @@ namespace EcoGuardian
 
                 if (!titanSeen && game.Enemies.Exists(e => e.kind == EnemyKind.Titan)) { titanSeen = true; shakeLeft = 1f; }
                 if (game.TreeFlash > 0) shakeLeft = Mathf.Max(shakeLeft, 0.22f);
-                if (game.Kills > lastKills) { Cue("hit"); lastKills = game.Kills; }
-                if (game.Wave > lastWave) { Cue("wave"); lastWave = game.Wave; }
+                if (game.Kills > lastKills) { audioBank.PlayKill(); lastKills = game.Kills; }
+                if (game.Wave > lastWave) { audioBank.PlayWaveStart(); lastWave = game.Wave; }
+
+                if (game.State != lastState)
+                {
+                    if (lastState == Phase.Combat && game.State == Phase.Prepare && game.Wave > 0) audioBank.PlayWaveClear();
+                    else if (game.State == Phase.Victory) audioBank.PlayVictory();
+                    else if (game.State == Phase.Defeat) audioBank.PlayDefeat();
+                    lastState = game.State;
+                }
+
                 if (game.State == Phase.Victory && !resultSaved) { Persist(); resultSaved = true; }
             }
         }
@@ -217,6 +224,7 @@ namespace EcoGuardian
                     choosing = choosing == i ? -1 : i;
                     skill = -1;
                     selected = null;
+                    audioBank.PlayUiClick();
                 }
             }
             if (Input.GetKeyDown(KeyCode.Q)) TryArmOrCastSkill(0);
@@ -224,7 +232,7 @@ namespace EcoGuardian
             if (Input.GetKeyDown(KeyCode.E)) TryArmOrCastSkill(2);
             if (Input.GetKeyDown(KeyCode.Space) && game.State == Phase.Prepare)
             {
-                if (game.StartWave()) Cue("wave");
+                if (game.StartWave()) audioBank.PlayWaveStart();
             }
         }
 
@@ -233,13 +241,14 @@ namespace EcoGuardian
             if (!Rules.SkillUnlocked((Skill)idx, game.Level.index) || game.State != Phase.Combat || game.Cooldowns[idx] > 0 || game.Energy < Rules.SkillCost[idx]) return;
             if (idx == 2)
             {
-                if (game.Cast(Skill.Ancient, new V())) Cue("wave");
+                if (game.Cast(Skill.Ancient, new V())) audioBank.PlaySkill();
             }
             else
             {
                 skill = skill == idx ? -1 : idx;
                 choosing = -1;
                 selected = null;
+                audioBank.PlayUiClick();
             }
         }
 
@@ -251,6 +260,7 @@ namespace EcoGuardian
             var asset = Resources.Load<LevelData>("Levels/Level" + stage.ToString("00"));
             game = new Simulation(asset != null ? asset.configuration : Campaign.Create(stage), save);
             vfx.Reset(stage);
+            pathRenderer.EnsureStage(game.Level, Cell);
             screen = "play";
             selected = null;
             choosing = -1;
@@ -258,6 +268,7 @@ namespace EcoGuardian
             resultSaved = false;
             lastKills = 0;
             lastWave = 0;
+            lastState = game.State;
             titanSeen = false;
             introStep = stage == 1 ? 0 : -1;
         }
@@ -283,6 +294,24 @@ namespace EcoGuardian
             popupStyle = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter, fontSize = 16, fontStyle = FontStyle.Bold, wordWrap = false };
             bannerTitle = new GUIStyle(title) { alignment = TextAnchor.MiddleCenter, fontSize = 24 };
             bannerSub = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, fontSize = 14 };
+        }
+
+        BattlefieldHud.Palette CurrentPalette()
+        {
+            return new BattlefieldHud.Palette
+            {
+                ink = ink, muted = muted, gold = gold, mint = mint,
+                panelBg = panelBg, panelBorder = panelBorder, cardBg = cardBg
+            };
+        }
+
+        BattlefieldHud.Styles CurrentStyles()
+        {
+            return new BattlefieldHud.Styles
+            {
+                label = label, subtitle = subtitle, small = small,
+                smallCenter = smallCenter, smallBold = smallBold, title = title, badge = badge
+            };
         }
 
         void OnGUI()
@@ -361,6 +390,7 @@ namespace EcoGuardian
             bool hit = GUI.Button(drawR, text, button);
             GUI.enabled = before;
             button.normal.textColor = oldBtn;
+            if (hit) audioBank.PlayUiClick();
             return hit;
         }
 
@@ -380,7 +410,7 @@ namespace EcoGuardian
             return tex;
         }
 
-        void Sprite(string name, Rect r, Color? tint = null, bool flipX = false)
+        void Sprite(string name, Rect r, Color? tint = null)
         {
             int index = Array.IndexOf(towerSprites, name);
             var atlas = Art("turrets-painted");
@@ -397,36 +427,27 @@ namespace EcoGuardian
             var t = Art(name);
             if (t == null) return;
             GUI.color = tint ?? Color.white;
-            if (flipX)
-            {
-                var flipped = new Rect(r.x + r.width, r.y, -r.width, r.height);
-                GUI.DrawTexture(flipped, t, ScaleMode.ScaleToFit);
-            }
-            else
-            {
-                GUI.DrawTexture(r, t, ScaleMode.ScaleToFit);
-            }
+            GUI.DrawTexture(r, t, ScaleMode.ScaleToFit);
             GUI.color = Color.white;
         }
 
         Vector2 Pos(V v) { return new Vector2(BX + (v.x + 0.5f) * Cell, BY + (v.y + 0.5f) * Cell); }
 
-        void Line(Vector2 a, Vector2 b, float thickness, Color color)
-        {
-            var old = GUI.matrix;
-            float angle = Mathf.Atan2(b.y - a.y, b.x - a.x) * Mathf.Rad2Deg;
-            GUIUtility.RotateAroundPivot(angle, a);
-            Fill(new Rect(a.x, a.y - thickness * 0.5f, (b - a).magnitude, thickness), color);
-            GUI.matrix = old;
-        }
-
         void DrawMap(bool interactive)
         {
             var bounds = new Rect(BX, BY, Cell * 20, Cell * 11);
+            var localBounds = new Rect(0, 0, bounds.width, bounds.height);
+            Func<V, Vector2> toLocal = v => new Vector2((v.x + 0.5f) * Cell, (v.y + 0.5f) * Cell);
+            var mouseV = new V((pointer.x - BX) / Cell - 0.5f, (pointer.y - BY) / Cell - 0.5f);
+            int hoveredPad = (interactive && bounds.Contains(pointer)) ? FindPad(mouseV) : -1;
+            var propsSheet = Art("props-painted");
+
+            pathRenderer.EnsureStage(game.Level, Cell);
             vfx.DrawRoundedBox(new Rect(BX - 10, BY - 10, bounds.width + 20, bounds.height + 20), new Color(0.05f, 0.12f, 0.10f), new Color(0.32f, 0.48f, 0.36f), 2f);
 
+            // Clipped battlefield layer: terrain, smooth trails, stream, props, rune pads,
+            // AND all range/aura/hover rings are strictly masked inside the battlefield frame.
             GUI.BeginGroup(bounds);
-            var localBounds = new Rect(0, 0, bounds.width, bounds.height);
             var bg = Art("battlefield-painted");
             if (bg != null)
             {
@@ -438,7 +459,6 @@ namespace EcoGuardian
                 Fill(localBounds, new Color(0.11f, 0.22f, 0.18f));
             }
 
-            // Subtle stage atmospheric tint
             Color stageWash = game.Level.index == 2 ? new Color(0.05f, 0.14f, 0.18f, 0.16f)
                             : game.Level.index == 3 ? new Color(0.24f, 0.08f, 0.04f, 0.18f)
                             : game.Level.index == 4 ? new Color(0.08f, 0.06f, 0.18f, 0.16f)
@@ -446,140 +466,136 @@ namespace EcoGuardian
                             : new Color(0f, 0f, 0f, 0f);
             if (stageWash.a > 0) Fill(localBounds, stageWash);
 
-            // Stage 2 forest stream
-            Func<V, Vector2> toLocal = v => Pos(v) - new Vector2(BX, BY);
-            vfx.DrawStageStream(toLocal, game.Level.index);
+            pathRenderer.DrawStream(localBounds, menuTime, vfx.SoftCircle);
+            pathRenderer.DrawTrails(localBounds);
 
-            // Layered organic forest path
-            foreach (var route in game.Level.routes)
+            if (game.State == Phase.Prepare && game.Wave < 5)
+                pathRenderer.DrawPrepareRouteOverlay(menuTime, 0.92f);
+
+            vfx.DrawProps(propsSheet, toLocal);
+            pathRenderer.DrawSpawnPortals(game.Level, propsSheet, vfx, toLocal, menuTime, badge);
+            buildPadView.DrawPads(game, interactive ? choosing : -1, hoveredPad, menuTime, propsSheet, vfx, toLocal);
+
+            // Enemy ground auras (Jammer EMP & Boss Shockwave) clipped inside battlefield
+            foreach (var e in game.Enemies)
             {
-                for (int i = 1; i < route.points.Count; i++)
+                if (e.removed) continue;
+                var lp = toLocal(e.position);
+                if (e.kind == EnemyKind.Jammer)
+                    vfx.DrawCrispRing(lp, Cell * 2.5f, new Color(0.66f, 0.52f, 0.92f, 0.35f), true);
+                if (e.shockWarning > 0)
                 {
-                    var a = toLocal(route.points[i - 1]);
-                    var b = toLocal(route.points[i]);
-                    Line(a, b, 46f, new Color(0.06f, 0.11f, 0.09f, 0.72f));
-                    Line(a, b, 38f, new Color(0.32f, 0.28f, 0.20f, 0.92f));
-                    Line(a, b, 27f, new Color(0.50f, 0.43f, 0.30f, 0.94f));
-                    Line(a, b, 6f, new Color(0.62f, 0.54f, 0.37f, 0.55f));
+                    float sp = 1f - e.shockWarning / 2f;
+                    GUI.color = new Color(1f, 0.48f, 0.22f, 0.18f + sp * 0.22f);
+                    GUI.DrawTexture(new Rect(lp.x - Cell * 3f, lp.y - Cell * 3f, Cell * 6f, Cell * 6f), vfx.SoftCircle);
+                    GUI.color = Color.white;
+                    vfx.DrawCrispRing(lp, Cell * 3f, new Color(1f, 0.52f, 0.25f, 0.9f));
                 }
             }
 
-            // Grounded environmental forest props
-            vfx.DrawProps(Art("props-painted"), toLocal);
-            GUI.EndGroup();
-
-            // Spawn Portals at route entries
-            var propsSheet = Art("props-painted");
-            foreach (var route in game.Level.routes)
+            // Strictly clipped range preview indicators (selected tower, placement hover, skill AoE)
+            if (interactive)
             {
-                if (route.points.Count < 2) continue;
-                V entry = new V(Mathf.Clamp(route.points[0].x + 0.55f, 0.2f, 18.8f), Mathf.Clamp(route.points[0].y + 0.1f, 0.4f, 9.8f));
-                var p = Pos(entry);
-                if (propsSheet != null)
+                if (selected != null)
                 {
-                    vfx.DrawContactShadow(new Vector2(p.x, p.y + 12f), 54f, 18f, 0.45f);
-                    GUI.DrawTextureWithTexCoords(new Rect(p.x - 28, p.y - 34, 56, 56), propsSheet, new Rect(0.5f, 0f, 0.25f, 0.5f));
+                    var sp = toLocal(game.Level.pads[selected.pad].position);
+                    float sr = game.Range(selected) * Cell;
+                    GUI.color = new Color(0.62f, 0.88f, 0.68f, 0.12f);
+                    GUI.DrawTexture(new Rect(sp.x - sr, sp.y - sr, sr * 2, sr * 2), vfx.SoftCircle);
+                    vfx.DrawCrispRing(sp, sr, new Color(0.75f, 0.92f, 0.68f, 0.78f), true);
                 }
-                float pulse = 0.55f + 0.45f * Mathf.Sin(menuTime * 4f);
-                Text(new Rect(p.x - 16, p.y - 10, 32, 24), route.points[0].y < 0 ? "▼" : "▶", smallBold, new Color(0.95f, 0.58f, 0.38f, pulse));
-            }
 
-            // Stylized Build Pads
-            for (int pi = 0; pi < game.Level.pads.Count; pi++)
-            {
-                var p = game.Level.pads[pi];
-                var v = Pos(p.position);
-                if (p.polluted)
+                if (bounds.Contains(pointer) && (choosing >= 0 || skill >= 0))
                 {
-                    vfx.DrawContactShadow(v + new Vector2(0, 8), 52, 22, 0.5f);
-                    if (propsSheet != null)
+                    var localPointer = pointer - new Vector2(BX, BY);
+                    if (skill >= 0)
                     {
-                        GUI.DrawTextureWithTexCoords(new Rect(v.x - 27, v.y - 26, 54, 54), propsSheet, new Rect(0.75f, 0f, 0.25f, 0.5f));
+                        float sr = (skill == 0 ? 3 : 2) * Cell;
+                        GUI.color = new Color(0.45f, 0.85f, 1f, 0.16f);
+                        GUI.DrawTexture(new Rect(localPointer.x - sr, localPointer.y - sr, sr * 2, sr * 2), vfx.SoftCircle);
+                        vfx.DrawCrispRing(localPointer, sr, new Color(0.55f, 0.90f, 1f, 0.88f), true);
                     }
                     else
                     {
-                        vfx.DrawRoundedBox(new Rect(v.x - 23, v.y - 23, 46, 46), new Color(0.28f, 0.14f, 0.32f), new Color(0.68f, 0.42f, 0.72f), 2f);
+                        int p = hoveredPad;
+                        bool valid = p >= 0 && !game.Level.pads[p].polluted && game.Level.pads[p].trap == (choosing == 3)
+                                     && !game.Towers.Exists(t => t.pad == p) && game.Energy >= Rules.Build[choosing]
+                                     && !game.IsBurning(game.Level.pads[p].position);
+                        var center = p >= 0 ? toLocal(game.Level.pads[p].position) : localPointer;
+                        float r = (choosing == 3 ? 1.5f : 3f) * Cell;
+                        Color rc = valid ? mint : new Color(0.95f, 0.42f, 0.36f);
+                        GUI.color = new Color(rc.r, rc.g, rc.b, 0.14f);
+                        GUI.DrawTexture(new Rect(center.x - r, center.y - r, r * 2, r * 2), vfx.SoftCircle);
+                        vfx.DrawCrispRing(center, r, new Color(rc.r, rc.g, rc.b, 0.84f), true);
+                        Sprite(towerSprites[choosing], new Rect(center.x - 38, center.y - 62, 76, 76), new Color(1, 1, 1, 0.72f));
                     }
-                    continue;
-                }
-
-                Color padFill = p.trap ? new Color(0.24f, 0.19f, 0.10f, 0.92f) : new Color(0.11f, 0.22f, 0.17f, 0.92f);
-                Color padRim = p.trap ? new Color(0.84f, 0.66f, 0.34f) : new Color(0.45f, 0.74f, 0.54f);
-                vfx.DrawContactShadow(v + new Vector2(0, 6), 54, 24, 0.42f);
-                vfx.DrawRoundedBox(new Rect(v.x - 23, v.y - 23, 46, 46), padFill, padRim, 1.8f);
-                vfx.DrawRoundedBox(new Rect(v.x - 18, v.y - 18, 36, 36), new Color(0.08f, 0.15f, 0.12f, 0.85f), new Color(padRim.r, padRim.g, padRim.b, 0.35f), 1f);
-
-                bool hasTower = game.Towers.Exists(t => t.pad == pi);
-                if (!hasTower)
-                {
-                    Line(v + new Vector2(-7, 0), v + new Vector2(7, 0), 2f, padRim);
-                    Line(v + new Vector2(0, -7), v + new Vector2(0, 7), 2f, padRim);
-                }
-                if (game.Tutorial == 0 && !p.trap && !hasTower && pi == game.Level.pads.FindIndex(x => !x.trap && !x.polluted))
-                {
-                    float tp = 0.5f + 0.5f * Mathf.Sin(menuTime * 6f);
-                    vfx.DrawCrispRing(v, 28f + tp * 4f, new Color(mint.r, mint.g, mint.b, 0.5f + tp * 0.45f));
                 }
             }
+            GUI.EndGroup();
 
-            // Towers (with contact shadows, tier base rings, procedural squash/recoil/sway, ultimate glow)
+            // Towers (~18% larger for crisp readability, oval drop shadow, elemental rim glow)
             foreach (var t in game.Towers)
             {
                 var p = Pos(game.Level.pads[t.pad].position);
-                vfx.DrawContactShadow(p + new Vector2(0, 14), 60 + t.level * 5, 22 + t.level * 2, 0.52f);
+                vfx.DrawContactShadow(p + new Vector2(0, 14), 70 + t.level * 6, 26 + t.level * 2, 0.58f);
 
-                // Tier 1/2/3 arcane ring
+                // Subtle elemental rim/base glow
+                Color affinity = GuardianVfx.TowerAffinityColor(t.kind);
+                float baseGlowPulse = 0.5f + 0.5f * Mathf.Sin(menuTime * 2.6f + t.pad);
+                float baseGlowAlpha = (t.level == 3 ? 0.34f : t.level == 2 ? 0.24f : 0.16f) + baseGlowPulse * 0.08f;
+                GUI.color = new Color(affinity.r, affinity.g, affinity.b, baseGlowAlpha);
+                GUI.DrawTexture(new Rect(p.x - 36, p.y - 18, 72, 46), vfx.SoftCircle);
+                GUI.color = Color.white;
+
                 Color tierColor = t.level == 3 ? gold : t.level == 2 ? mint : new Color(0.45f, 0.62f, 0.52f, 0.7f);
-                if (t.level >= 2) vfx.DrawCrispRing(p + new Vector2(0, 8), 24f + t.level * 2f, new Color(tierColor.r, tierColor.g, tierColor.b, t.level == 3 ? 0.75f : 0.48f));
+                if (t.level >= 2) vfx.DrawCrispRing(p + new Vector2(0, 8), 26f + t.level * 2f, new Color(tierColor.r, tierColor.g, tierColor.b, t.level == 3 ? 0.78f : 0.50f));
                 if (game.UltimateLeft > 0 && t.kind != TowerKind.Bloom && t.kind != TowerKind.Bomb)
                 {
                     float up = 0.5f + 0.5f * Mathf.Sin(menuTime * 7f + t.pad);
-                    GUI.color = new Color(1f, 0.85f, 0.42f, 0.25f + up * 0.22f);
-                    GUI.DrawTexture(new Rect(p.x - 38, p.y - 38, 76, 76), vfx.SoftCircle);
+                    GUI.color = new Color(1f, 0.85f, 0.42f, 0.28f + up * 0.22f);
+                    GUI.DrawTexture(new Rect(p.x - 44, p.y - 44, 88, 88), vfx.SoftCircle);
                     GUI.color = Color.white;
                 }
                 if (game.Tutorial == 2 && t.kind == TowerKind.Thorn)
                 {
                     float tp = 0.5f + 0.5f * Mathf.Sin(menuTime * 6f);
-                    vfx.DrawCrispRing(p, 34f + tp * 5f, new Color(gold.r, gold.g, gold.b, 0.6f + tp * 0.4f));
+                    vfx.DrawCrispRing(p, 38f + tp * 5f, new Color(gold.r, gold.g, gold.b, 0.6f + tp * 0.4f));
                 }
 
                 Vector2 animScale = vfx.TowerScaleAndRecoil(t.pad, out float recoilY, out float sway);
-                float baseSize = 72 + t.level * 5;
+                float baseSize = 86f + t.level * 6f; // ~18% scaled up vs previous 72+5*lvl
                 float w = baseSize * animScale.x;
                 float h = baseSize * animScale.y;
                 var oldMat = GUI.matrix;
-                GUIUtility.RotateAroundPivot(sway * 0.5f, p + new Vector2(0, 12));
+                GUIUtility.RotateAroundPivot(sway * 0.5f, p + new Vector2(0, 14));
                 Color tTint = t.locked > 0 ? new Color(0.62f, 0.66f, 0.74f) : t.jammed ? new Color(0.84f, 0.76f, 0.96f) : Color.white;
-                Sprite(towerSprites[(int)t.kind], new Rect(p.x - w * 0.5f, p.y - h + 28 + recoilY, w, h), tTint);
+                Sprite(towerSprites[(int)t.kind], new Rect(p.x - w * 0.5f, p.y - h + 32 + recoilY, w, h), tTint);
                 GUI.matrix = oldMat;
 
-                // Tier orbs
                 for (int lv = 0; lv < t.level; lv++)
                 {
                     float ox = p.x - (t.level - 1) * 5.5f + lv * 11f;
                     GUI.color = tierColor;
-                    GUI.DrawTexture(new Rect(ox - 4.5f, p.y + 20f, 9f, 9f), vfx.SoftCircle);
+                    GUI.DrawTexture(new Rect(ox - 4.5f, p.y + 22f, 9f, 9f), vfx.SoftCircle);
                 }
                 GUI.color = Color.white;
 
-                // Bomb recharge bar
                 if (t.kind == TowerKind.Bomb && game.State == Phase.Combat)
                 {
                     float frac = Mathf.Clamp01(t.clock / game.Interval(t));
-                    Fill(new Rect(p.x - 16, p.y + 15, 32, 3), new Color(0.1f, 0.14f, 0.12f));
-                    Fill(new Rect(p.x - 16, p.y + 15, 32 * frac, 3), frac >= 0.98f ? gold : new Color(0.85f, 0.58f, 0.30f));
+                    Fill(new Rect(p.x - 16, p.y + 17, 32, 3), new Color(0.1f, 0.14f, 0.12f));
+                    Fill(new Rect(p.x - 16, p.y + 17, 32 * frac, 3), frac >= 0.98f ? gold : new Color(0.85f, 0.58f, 0.30f));
                 }
 
                 if (t.locked > 0)
                 {
-                    vfx.DrawRoundedBox(new Rect(p.x - 32, p.y - 68, 64, 18), new Color(0.22f, 0.10f, 0.08f, 0.92f), new Color(0.95f, 0.45f, 0.30f), 1f);
-                    Text(new Rect(p.x - 32, p.y - 68, 64, 18), "KHÓA " + t.locked.ToString("0.0"), badge, new Color(1f, 0.72f, 0.52f));
+                    vfx.DrawRoundedBox(new Rect(p.x - 32, p.y - 78, 64, 18), new Color(0.22f, 0.10f, 0.08f, 0.92f), new Color(0.95f, 0.45f, 0.30f), 1f);
+                    Text(new Rect(p.x - 32, p.y - 78, 64, 18), "KHÓA " + t.locked.ToString("0.0"), badge, new Color(1f, 0.72f, 0.52f));
                 }
                 else if (t.jammed)
                 {
-                    vfx.DrawRoundedBox(new Rect(p.x - 28, p.y - 66, 56, 18), new Color(0.18f, 0.12f, 0.28f, 0.92f), new Color(0.76f, 0.58f, 0.95f), 1f);
-                    Text(new Rect(p.x - 28, p.y - 66, 56, 18), "NHIỄU", badge, new Color(0.86f, 0.72f, 1f));
+                    vfx.DrawRoundedBox(new Rect(p.x - 28, p.y - 76, 56, 18), new Color(0.18f, 0.12f, 0.28f, 0.92f), new Color(0.76f, 0.58f, 0.95f), 1f);
+                    Text(new Rect(p.x - 28, p.y - 76, 56, 18), "NHIỄU", badge, new Color(0.86f, 0.72f, 1f));
                 }
             }
 
@@ -601,26 +617,17 @@ namespace EcoGuardian
                 }
             }
 
-            // Enemies (with contact shadow, facing, walk/hover bobbing, hit-flash, status badges, framed HP bars)
+            // Enemies (with dark oval drop shadow, facing flip, bobbing, hit-flash, status badges, framed HP bars)
             foreach (var e in game.Enemies)
             {
                 if (e.removed) continue;
                 var p = Pos(e.position);
                 bool hover = e.kind == EnemyKind.Speed || e.kind == EnemyKind.Jammer;
-                float size = e.kind == EnemyKind.Titan ? 104f : e.Boss ? 78f : 48f;
+                float size = e.kind == EnemyKind.Titan ? 106f : e.Boss ? 80f : 50f;
                 float bob = hover ? Mathf.Sin(menuTime * 4.5f + e.id) * 4.5f : Mathf.Abs(Mathf.Sin(e.progress * 10f)) * 2.5f;
 
-                vfx.DrawContactShadow(p + new Vector2(0, hover ? size * 0.42f : size * 0.32f), size * 0.78f, size * 0.28f, hover ? 0.34f : 0.48f);
+                vfx.DrawContactShadow(p + new Vector2(0, hover ? size * 0.44f : size * 0.32f), size * 0.84f, size * 0.31f, hover ? 0.36f : 0.54f);
 
-                if (e.kind == EnemyKind.Jammer) vfx.DrawCrispRing(p, Cell * 2.5f, new Color(0.66f, 0.52f, 0.92f, 0.35f), true);
-                if (e.shockWarning > 0)
-                {
-                    float sp = 1f - e.shockWarning / 2f;
-                    GUI.color = new Color(1f, 0.48f, 0.22f, 0.18f + sp * 0.22f);
-                    GUI.DrawTexture(new Rect(p.x - Cell * 3f, p.y - Cell * 3f, Cell * 6f, Cell * 6f), vfx.SoftCircle);
-                    GUI.color = Color.white;
-                    vfx.DrawCrispRing(p, Cell * 3f, new Color(1f, 0.52f, 0.25f, 0.9f));
-                }
                 if (e.kind == EnemyKind.Titan && e.phase == 3)
                 {
                     GUI.color = new Color(1f, 0.28f, 0.18f, 0.28f + 0.15f * Mathf.Sin(menuTime * 12f));
@@ -656,7 +663,6 @@ namespace EcoGuardian
                     GUI.color = Color.white;
                 }
 
-                // Framed HP bar
                 float barW = e.kind == EnemyKind.Titan ? 74f : e.Boss ? 54f : 38f;
                 float barY = p.y - size * 0.5f - 12f - bob;
                 Fill(new Rect(p.x - barW * 0.5f - 1, barY - 1, barW + 2, 6), new Color(0.04f, 0.08f, 0.06f, 0.9f));
@@ -669,12 +675,11 @@ namespace EcoGuardian
                 }
             }
 
-            // Enemy death dissolve ghosts
             vfx.DrawDeaths(null, enemyTexCache, Pos, Cell);
 
-            // Ancient Mother Tree with breathing glow & damage flash
+            // Ancient Mother Tree
             var tree = Pos(new V(19, 5));
-            vfx.DrawContactShadow(tree + new Vector2(0, 20), 140, 44, 0.58f);
+            vfx.DrawContactShadow(tree + new Vector2(0, 20), 144, 46, 0.60f);
             float treeGlow = 0.24f + 0.1f * Mathf.Sin(menuTime * 2.2f);
             GUI.color = game.TreeFlash > 0 ? new Color(1f, 0.45f, 0.35f, 0.45f) : new Color(0.45f, 0.95f, 0.72f, treeGlow);
             GUI.DrawTexture(new Rect(tree.x - 86, tree.y - 105, 172, 172), vfx.SoftCircle);
@@ -682,7 +687,6 @@ namespace EcoGuardian
             float tw = 166f * treeScale;
             Sprite("ancient", new Rect(tree.x - tw * 0.5f, tree.y - tw + 30f, tw, tw), game.TreeFlash > 0 ? new Color(1f, 0.62f, 0.58f) : Color.white);
 
-            // Combat VFX, Popups, Ambient Life
             vfx.DrawCombatBursts(fxSheet, Pos, Cell);
             vfx.DrawPopups(Pos, popupStyle);
             GUI.BeginGroup(bounds);
@@ -691,54 +695,21 @@ namespace EcoGuardian
 
             if (!interactive) return;
 
-            // Selected tower range preview
-            if (selected != null)
-            {
-                var sp = Pos(game.Level.pads[selected.pad].position);
-                float sr = game.Range(selected) * Cell;
-                GUI.color = new Color(0.62f, 0.88f, 0.68f, 0.12f);
-                GUI.DrawTexture(new Rect(sp.x - sr, sp.y - sr, sr * 2, sr * 2), vfx.SoftCircle);
-                vfx.DrawCrispRing(sp, sr, new Color(0.75f, 0.92f, 0.68f, 0.75f), true);
-            }
-
-            // Placement / Skill cursor preview
-            var mouseV = new V((pointer.x - BX) / Cell - 0.5f, (pointer.y - BY) / Cell - 0.5f);
-            if (bounds.Contains(pointer) && (choosing >= 0 || skill >= 0))
-            {
-                if (skill >= 0)
-                {
-                    float sr = (skill == 0 ? 3 : 2) * Cell;
-                    GUI.color = new Color(0.45f, 0.85f, 1f, 0.16f);
-                    GUI.DrawTexture(new Rect(pointer.x - sr, pointer.y - sr, sr * 2, sr * 2), vfx.SoftCircle);
-                    vfx.DrawCrispRing(pointer, sr, new Color(0.55f, 0.90f, 1f, 0.85f), true);
-                }
-                else
-                {
-                    int p = FindPad(mouseV);
-                    bool valid = p >= 0 && !game.Level.pads[p].polluted && game.Level.pads[p].trap == (choosing == 3)
-                                 && !game.Towers.Exists(t => t.pad == p) && game.Energy >= Rules.Build[choosing]
-                                 && !game.IsBurning(game.Level.pads[p].position);
-                    var center = p >= 0 ? Pos(game.Level.pads[p].position) : pointer;
-                    float r = (choosing == 3 ? 1.5f : 3f) * Cell;
-                    Color rc = valid ? mint : new Color(0.95f, 0.42f, 0.36f);
-                    GUI.color = new Color(rc.r, rc.g, rc.b, 0.15f);
-                    GUI.DrawTexture(new Rect(center.x - r, center.y - r, r * 2, r * 2), vfx.SoftCircle);
-                    vfx.DrawCrispRing(center, r, new Color(rc.r, rc.g, rc.b, 0.82f), true);
-                    Sprite(towerSprites[choosing], new Rect(center.x - 32, center.y - 54, 64, 64), new Color(1, 1, 1, 0.72f));
-                }
-            }
-
-            // Wave Announcement Banner
             vfx.DrawWaveBanner(bounds, bannerTitle, bannerSub);
 
             if (Event.current.type == EventType.MouseUp && Event.current.button == 0 && bounds.Contains(pointer) && GUI.enabled && game.State != Phase.Paused && game.State != Phase.Victory && game.State != Phase.Defeat)
             {
-                if (skill >= 0) { if (game.Cast((Skill)skill, mouseV)) { Cue("plant"); skill = -1; } }
+                if (skill >= 0) { if (game.Cast((Skill)skill, mouseV)) { audioBank.PlaySkill(); skill = -1; } }
                 else
                 {
-                    int p = FindPad(mouseV);
-                    if (choosing >= 0) { if (game.Plant((TowerKind)choosing, p)) Cue("plant"); }
-                    else selected = game.Towers.Find(t => t.pad == p);
+                    int p = hoveredPad;
+                    if (choosing >= 0) { if (game.Plant((TowerKind)choosing, p)) audioBank.PlayPlant(); }
+                    else
+                    {
+                        var found = game.Towers.Find(t => t.pad == p);
+                        if (found != selected) audioBank.PlayUiClick();
+                        selected = found;
+                    }
                 }
                 Event.current.Use();
             }
@@ -747,171 +718,38 @@ namespace EcoGuardian
         int FindPad(V p)
         {
             for (int i = 0; i < game.Level.pads.Count; i++)
-                if (V.Distance(game.Level.pads[i].position, p) < 0.48f) return i;
+                if (V.Distance(game.Level.pads[i].position, p) < 0.52f) return i;
             return -1;
         }
 
         void DrawGame()
         {
-            ShadowText(new Rect(48, 18, 520, 44), "ECO GUARDIAN", title, ink);
-            Text(new Rect(50, 68, 700, 28), "CHƯƠNG " + game.Level.index.ToString("00") + "  •  " + game.Level.title, subtitle, gold);
-            if (Btn(new Rect(1380, 26, 172, 48), "Tạm dừng  [Esc]")) game.TogglePause();
+            var pal = CurrentPalette();
+            var st = CurrentStyles();
 
-            // Top HUD bar with HP bar & Sinh Khí orb
-            vfx.DrawRoundedBox(new Rect(48, 114, 1120, 54), panelBg, panelBorder, 1.5f);
-            float hpPct = Mathf.Clamp01(game.Hp / Mathf.Max(1f, game.MaxHp));
-            Color hpCol = hpPct >= 0.5f ? mint : hpPct >= 0.25f ? gold : new Color(0.92f, 0.36f, 0.30f);
-            Text(new Rect(66, 125, 110, 30), "CÂY MẸ", smallBold, hpCol);
-            vfx.DrawRoundedBox(new Rect(152, 130, 170, 18), new Color(0.03f, 0.07f, 0.06f), new Color(0.22f, 0.34f, 0.28f), 1f);
-            Fill(new Rect(155, 133, 164 * hpPct, 12), hpCol);
-            Text(new Rect(330, 125, 130, 30), Mathf.CeilToInt(game.Hp) + " / " + game.MaxHp, smallBold, ink);
-
-            Text(new Rect(495, 125, 340, 30), "WAVE " + game.Wave + " / 5   •   CÒN " + game.Remaining + " ĐỊCH", smallCenter, ink);
-
-            GUI.color = gold;
-            GUI.DrawTexture(new Rect(938, 128, 22, 22), vfx.EnergyOrb);
-            GUI.color = Color.white;
-            Text(new Rect(966, 124, 186, 32), game.Energy + " Sinh Khí", label, gold);
-
+            hud.DrawTopHud(game, vfx, pal, st, Fill, Text, ShadowText, Btn, () => game.TogglePause());
             DrawMap(true);
-            Sidebar();
-
-            // Bottom 5 Tower Cards
-            for (int i = 0; i < 5; i++)
-            {
-                float x = 48 + i * 228;
-                bool unlocked = Rules.TowerUnlocked((TowerKind)i, game.Level.index);
-                bool affordable = unlocked && game.Energy >= Rules.Build[i];
-                bool isSel = choosing == i;
-                var cardR = new Rect(x, 826, 216, 120);
-                bool hoverCard = unlocked && cardR.Contains(pointer);
-                vfx.DrawRoundedBox(cardR,
-                    isSel ? new Color(0.18f, 0.36f, 0.27f) : (hoverCard ? new Color(0.11f, 0.23f, 0.19f) : cardBg),
-                    isSel ? gold : (unlocked ? (hoverCard ? mint : panelBorder) : new Color(0.16f, 0.22f, 0.19f)), 1.5f);
-
-                // Hotkey badge [1-5]
-                vfx.DrawRoundedBox(new Rect(x + 6, 832, 20, 18), new Color(0.04f, 0.10f, 0.08f), panelBorder, 1f);
-                Text(new Rect(x + 6, 832, 20, 18), (i + 1).ToString(), badge, unlocked ? gold : muted);
-
-                Sprite(towerSprites[i], new Rect(x + 12, 842, 62, 70), unlocked ? (affordable ? Color.white : new Color(0.68f, 0.68f, 0.68f)) : new Color(0.32f, 0.36f, 0.34f));
-                Text(new Rect(x + 80, 838, 130, 26), towerNames[i], smallBold, unlocked ? ink : muted);
-                Text(new Rect(x + 80, 864, 130, 22), unlocked ? Rules.Build[i] + " Sinh Khí" : "Mở màn " + (i == 1 ? 2 : 3), small, affordable ? gold : (unlocked ? new Color(0.88f, 0.48f, 0.42f) : muted));
-
-                if (Btn(new Rect(x + 8, 910, 200, 30), isSel ? "ĐANG CHỌN" : "TRỒNG", unlocked && game.State != Phase.Paused, isSel))
+            hud.DrawSidebar(
+                game, selected, skill, towerNames, skillNames, vfx, pal, st, Fill, Text, Btn,
+                onStartWave: () => { if (game.StartWave()) audioBank.PlayWaveStart(); },
+                onRepair: () => { if (game.Repair()) audioBank.PlayRepair(); },
+                onCyclePriority: t => { t.priority = (Priority)(((int)t.priority + 1) % 3); },
+                onUpgrade: t => { if (game.Upgrade(t)) audioBank.PlayUpgrade(); },
+                onSell: t => { if (game.Sell(t)) { audioBank.PlaySell(); selected = null; } },
+                onSkill: i =>
                 {
-                    choosing = isSel ? -1 : i;
-                    skill = -1;
-                    selected = null;
-                }
-            }
-
-            Text(new Rect(48, 962, 1120, 26), "Ô xanh: tháp   •   Ô vàng: Quả Nổ   •   Phím 1–5 chọn tháp   •   Q/W/E kỹ năng   •   Space bắt đầu   •   " + (int)(game.Elapsed / 60) + "p " + (int)(game.Elapsed % 60) + "g", small);
-
-            // Titan Boss Bar with 70% and 30% threshold ticks
-            foreach (var e in game.Enemies)
-            {
-                if (!e.removed && e.kind == EnemyKind.Titan)
-                {
-                    vfx.DrawRoundedBox(new Rect(520, 42, 560, 48), new Color(0.10f, 0.06f, 0.06f, 0.94f), e.phase == 3 ? new Color(0.96f, 0.35f, 0.25f) : gold, 1.5f);
-                    Text(new Rect(520, 46, 560, 20), "TITAN LUMBER-X  •  GIAI ĐOẠN " + e.phase + (e.phase == 3 ? " (OVERDRIVE)" : ""), badge, e.phase == 3 ? new Color(1f, 0.55f, 0.45f) : gold);
-                    Fill(new Rect(536, 68, 528, 12), new Color(0.16f, 0.12f, 0.12f));
-                    Fill(new Rect(536, 68, 528 * Mathf.Clamp01(e.hp / e.maxHp), 12), e.phase == 3 ? new Color(0.92f, 0.34f, 0.26f) : gold);
-                    Fill(new Rect(536 + 528 * 0.70f, 66, 2, 16), new Color(1f, 1f, 1f, 0.65f));
-                    Fill(new Rect(536 + 528 * 0.30f, 66, 2, 16), new Color(1f, 1f, 1f, 0.65f));
-                    break;
-                }
-            }
-        }
-
-        void Sidebar()
-        {
-            const float x = 1200;
-            vfx.DrawRoundedBox(new Rect(x, 114, 352, 832), panelBg, panelBorder, 1.5f);
-            Text(new Rect(x + 16, 126, 320, 32), game.State == Phase.Prepare ? "GIAI ĐOẠN CHUẨN BỊ" : "BẢO VỆ ĐẠI NGÀN", subtitle, gold);
-            Fill(new Rect(x + 16, 162, 320, 1), new Color(0.28f, 0.44f, 0.36f, 0.65f));
-
-            Text(new Rect(x + 16, 172, 320, 74), game.Message, label);
-
-            // Tutorial / Subtitle Hint Box
-            vfx.DrawRoundedBox(new Rect(x + 14, 254, 324, 102), new Color(0.08f, 0.19f, 0.16f, 0.92f), game.Tutorial < 4 ? mint : new Color(0.24f, 0.38f, 0.32f), 1.5f);
-            if (game.Tutorial < 4)
-            {
-                string stepText = game.Tutorial == 0 ? "BƯỚC 1/3 • Chọn Cây Gai rồi nhấp một ô xanh."
-                                : game.Tutorial == 1 ? "BƯỚC 2/3 • Nhấn Bắt đầu wave 1 để thử nghiệm."
-                                : "BƯỚC 3/3 • Nhấp tháp đã trồng rồi Nâng cấp.";
-                Text(new Rect(x + 26, 266, 300, 82), stepText, smallBold, mint);
-            }
-            else
-            {
-                Text(new Rect(x + 26, 266, 300, 82), game.Level.subtitle, small, ink);
-            }
-
-            if (game.State == Phase.Prepare)
-            {
-                Text(new Rect(x + 16, 372, 320, 26), "Đợt tiếp theo tự động sau: " + Mathf.CeilToInt(game.PrepareLeft) + " giây", small, gold);
-                if (Btn(new Rect(x + 14, 406, 324, 52), game.Wave == 0 ? "Bắt đầu wave 1" : "Bắt đầu sớm  +10", true, true))
-                {
-                    if (game.StartWave()) Cue("wave");
-                }
-                if (Btn(new Rect(x + 14, 468, 324, 42), "Sửa Cây Mẹ +15 HP  •  60", !game.Repaired && game.Hp < game.MaxHp && game.Energy >= 60))
-                {
-                    if (game.Repair()) Cue("plant");
-                }
-            }
-            else if (selected == null)
-            {
-                Text(new Rect(x + 16, 376, 320, 60), "Nhấp vào một tháp trên bản đồ để nâng cấp, đổi ưu tiên hoặc bán.", small);
-            }
-
-            if (selected != null)
-            {
-                var t = selected;
-                vfx.DrawRoundedBox(new Rect(x + 14, 522, 324, 240), new Color(0.08f, 0.20f, 0.17f, 0.96f), mint, 1.5f);
-                Text(new Rect(x + 26, 534, 300, 30), towerNames[(int)t.kind] + "  •  Cấp " + t.level, label, mint);
-                string stats = t.kind == TowerKind.Bloom
-                    ? "Tạo " + new[] { 15, 20, 30 }[t.level - 1] + " Sinh Khí / 10 giây" + (t.level < 3 ? "\nNâng cấp -> " + new[] { 15, 20, 30 }[t.level] + " Sinh Khí" : "")
-                    : "Sát thương: " + game.DamageValue(t).ToString("0.#") + "  •  Tầm: " + game.Range(t) + "\nChu kỳ: " + game.Interval(t).ToString("0.0") + " giây";
-                Text(new Rect(x + 26, 568, 300, 54), stats, small, ink);
-
-                if (Btn(new Rect(x + 26, 632, 300, 38), "Ưu tiên: " + new[] { "Gần cây", "Gần nhất", "Máu cao" }[(int)t.priority], t.kind != TowerKind.Bloom && t.kind != TowerKind.Bomb))
-                {
-                    t.priority = (Priority)(((int)t.priority + 1) % 3);
-                }
-                string upLabel = t.level == 3 ? "Đã tối đa" : "Nâng cấp • " + Rules.Upgrade[(int)t.kind, t.level - 1];
-                if (Btn(new Rect(x + 26, 680, 178, 44), upLabel, t.level < 3 && game.Energy >= Rules.Upgrade[(int)t.kind, Math.Min(1, t.level - 1)], true))
-                {
-                    if (game.Upgrade(t)) Cue("plant");
-                }
-                if (Btn(new Rect(x + 212, 680, 114, 44), "Bán +" + (int)(t.spent * 0.6f), game.Tutorial >= 4))
-                {
-                    if (game.Sell(t)) { Cue("hit"); selected = null; }
-                }
-            }
-
-            // Skills Section
-            Text(new Rect(x + 16, 774, 320, 24), "KỸ NĂNG CỦA AN", smallBold, gold);
-            string[] keys = { "Q", "W", "E" };
-            for (int i = 0; i < 3; i++)
-            {
-                bool unlocked = Rules.SkillUnlocked((Skill)i, game.Level.index);
-                float y = 804 + i * 44;
-                var sr = new Rect(x + 14, y, 324, 38);
-                bool readySkill = unlocked && game.State == Phase.Combat && game.Cooldowns[i] <= 0 && game.Energy >= Rules.SkillCost[i];
-                string text = unlocked
-                    ? "[" + keys[i] + "] " + skillNames[i] + "  •  " + Rules.SkillCost[i] + (game.Cooldowns[i] > 0 ? "  (" + Mathf.CeilToInt(game.Cooldowns[i]) + "s)" : "")
-                    : skillNames[i] + "  •  Mở màn " + (3 + i);
-
-                if (Btn(sr, text, readySkill, skill == i))
-                {
-                    if (i == 2) { if (game.Cast(Skill.Ancient, new V())) Cue("wave"); }
+                    if (i == 2) { if (game.Cast(Skill.Ancient, new V())) audioBank.PlaySkill(); }
                     else { skill = skill == i ? -1 : i; choosing = -1; selected = null; }
                 }
-                if (unlocked && game.Cooldowns[i] > 0)
-                {
-                    float frac = Mathf.Clamp01(game.Cooldowns[i] / Rules.SkillCooldown[i]);
-                    Fill(new Rect(sr.x + 2, sr.y + sr.height - 4, (sr.width - 4) * frac, 2.5f), gold);
-                }
-            }
+            );
+            hud.DrawTowerBar(game, towerNames, towerSprites, choosing, pointer, vfx, pal, st, Sprite, Text, Btn, i =>
+            {
+                choosing = choosing == i ? -1 : i;
+                skill = -1;
+                selected = null;
+            });
+            hud.DrawBottomHint(st, Text);
+            hud.DrawTitanBossBar(game, vfx, pal, st, Fill, Text);
         }
 
         void Backdrop()
@@ -934,7 +772,6 @@ namespace EcoGuardian
         void Menu()
         {
             Backdrop();
-            // Hero glow behind Mother Tree
             GUI.color = new Color(0.45f, 0.92f, 0.72f, 0.20f + 0.06f * Mathf.Sin(menuTime * 2f));
             GUI.DrawTexture(new Rect(860, 175, 580, 580), vfx.SoftCircle);
             GUI.color = Color.white;
@@ -1022,7 +859,7 @@ namespace EcoGuardian
                 Text(new Rect(x + 34, 514, 392, 64), desc[i], smallCenter, ink);
                 if (Btn(new Rect(x + 34, 594, 392, 46), owned ? "Đã sở hữu" : "Mở khóa  •  3 sao", !owned && save.Available >= 3, !owned && save.Available >= 3))
                 {
-                    if (save.Buy(i)) { Cue("plant"); Persist(); }
+                    if (save.Buy(i)) { audioBank.PlayUpgrade(); Persist(); }
                 }
             }
             if (Btn(new Rect(80, 898, 240, 52), "Về menu")) screen = "menu";
@@ -1086,7 +923,7 @@ namespace EcoGuardian
             Overlay();
             ShadowText(new Rect(465, 215, 670, 60), "GIỮ LẤY NGUỒN SỐNG", title, gold);
             Text(new Rect(465, 295, 670, 355),
-                "• Trồng tháp trên ô xanh; Quả Nổ dùng ô vàng sát đường. Ô tím ô nhiễm không thể xây.\n\n" +
+                "• Trồng tháp trên ô đá xanh; Quả Nổ dùng ô đá vàng sát đường. Ô tím ô nhiễm không thể xây.\n\n" +
                 "• Nhấp một tháp để nâng cấp, đổi ưu tiên hoặc bán. Dùng Nấm Băng cùng Cây Độc để giữ địch trong vùng bắn.\n\n" +
                 "• Sinh Khí chỉ tự hồi trong wave. Sửa cây giữa các đợt. Kỹ năng mở từ màn 3 (Q / W / E).\n\n" +
                 "• Phím 1–5 chọn nhanh tháp, Space bắt đầu wave, Esc hủy thao tác hoặc tạm dừng.", label);
@@ -1107,6 +944,7 @@ namespace EcoGuardian
             if (Btn(new Rect(465, 440, 670, 60), "Hiệu ứng âm thanh: " + (save.sfx ? "Bật" : "Tắt"), true, save.sfx))
             {
                 save.sfx = !save.sfx;
+                audioBank.SetEnabled(save.sfx);
                 Persist();
             }
             if (Btn(new Rect(465, 525, 670, 60), "Rung màn hình: " + (save.shake ? "Bật" : "Tắt"), true, save.shake))
