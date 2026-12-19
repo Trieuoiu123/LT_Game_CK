@@ -1,0 +1,143 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6372fc936cd32ead90c02e85b3de1121, type: 3}
+  m_Name: Level03
+  m_EditorClassIdentifier:
+  configuration:
+    index: 3
+    title: Đêm lửa rừng
+    subtitle: Dùng Mưa Rừng để cứu những ô đang cháy.
+    ending: Ta vẫn còn thời gian, nhưng đoàn máy chính đã tới.
+    routes:
+    - points:
+      - x: -1
+        y: 2
+      - x: 4
+        y: 2
+      - x: 4
+        y: 7
+      - x: 10
+        y: 7
+      - x: 10
+        y: 4
+      - x: 16
+        y: 4
+      - x: 16
+        y: 5
+      - x: 19
+        y: 5
+    - points:
+      - x: -1
+        y: 9
+      - x: 7
+        y: 9
+      - x: 7
+        y: 4
+      - x: 10
+        y: 4
+      - x: 16
+        y: 4
+      - x: 16
+        y: 5
+      - x: 19
+        y: 5
+    pads:
+    - position:
+        x: 3
+        y: 3
+      trap: 0
+      polluted: 0
+    - position:
+        x: 5
+        y: 6
+      trap: 1
+      polluted: 0
+    - position:
+        x: 8
+        y: 6
+      trap: 0
+      polluted: 0
+    - position:
+        x: 11
+        y: 5
+      trap: 0
+      polluted: 0
+    - position:
+        x: 13
+        y: 3
+      trap: 0
+      polluted: 0
+    - position:
+        x: 15
+        y: 5
+      trap: 1
+      polluted: 0
+    - position:
+        x: 3
+        y: 6
+      trap: 0
+      polluted: 0
+    - position:
+        x: 6
+        y: 8
+      trap: 0
+      polluted: 0
+    - position:
+        x: 9
+        y: 8
+      trap: 0
+      polluted: 0
+    - position:
+        x: 1
+        y: 8
+      trap: 0
+      polluted: 0
+    - position:
+        x: 6
+        y: 3
+      trap: 0
+      polluted: 0
+    - position:
+        x: 7
+        y: 1
+      trap: 0
+      polluted: 0
+    waves:
+    - groups:
+      - kind: 1
+        count: 10
+      - kind: 0
+        count: 6
+    - groups:
+      - kind: 2
+        count: 10
+      - kind: 1
+        count: 6
+    - groups:
+      - kind: 3
+        count: 3
+      - kind: 0
+        count: 8
+    - groups:
+      - kind: 3
+        count: 2
+      - kind: 1
+        count: 10
+      - kind: 2
+        count: 8
+    - groups:
+      - kind: 7
+        count: 1
+      - kind: 1
+        count: 10
+      - kind: 2
+        count: 8

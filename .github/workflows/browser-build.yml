@@ -1,0 +1,49 @@
+name: Browser demo build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'BrowserDemo/**'
+      - 'Tests/BrowserE2E/**'
+      - 'Assets/EcoGuardian/Core/**'
+      - '.github/workflows/browser-build.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install WebAssembly build tools
+        run: dotnet workload install wasm-tools
+      - name: Test browser command and JSON bridge
+        run: dotnet run --project Tests/BrowserBridge/BrowserBridge.csproj -c Release
+      - name: Publish the shared C# engine for browsers
+        run: dotnet publish BrowserDemo/BrowserDemo.csproj -c Release -o browser-build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test dependencies
+        working-directory: Tests/BrowserE2E
+        run: npm ci
+      - name: Install Chromium
+        working-directory: Tests/BrowserE2E
+        run: npx playwright install --with-deps chromium
+      - name: Play the real WebAssembly demo in Chromium
+        working-directory: Tests/BrowserE2E
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-e2e-results
+          path: |
+            Tests/BrowserE2E/test-results
+            Tests/BrowserE2E/playwright-report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eco-guardian-browser
+          path: browser-build/wwwroot

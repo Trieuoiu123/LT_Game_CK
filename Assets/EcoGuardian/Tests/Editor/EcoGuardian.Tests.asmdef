@@ -1,0 +1,1 @@
+{"name":"EcoGuardian.Tests","references":["EcoGuardian.Core","EcoGuardian.Runtime"],"includePlatforms":["Editor"],"optionalUnityReferences":["TestAssemblies"]}
