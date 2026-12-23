@@ -3,7 +3,7 @@
 window.GuardianCombatVfx=class {
  constructor(){this.reset()}
  reset(){
-  this.shots=new Map();this.levels=new Map();this.plantBorn=new Map();this.bloomClock=new Map();
+  this.shots=new Map();this.levels=new Map();this.adaptKey=new Map();this.plantBorn=new Map();this.bloomClock=new Map();
   this.enemyHp=new Map();this.enemyPos=new Map();this.enemyKind=new Map();this.enemyFlip=new Map();
   this.flashUntil=new Map();this.dmgPopupAt=new Map();this.seenSkills=new Set();
   this.bursts=[];this.skillBursts=[];this.deaths=[];this.popups=[];
@@ -14,7 +14,7 @@ window.GuardianCombatVfx=class {
   this.time=state.elapsed||0;
   const towers=state.towers||[],pads=level?.pads||[],effects=state.effects||[],enemies=state.enemies||[];
   const active=new Set(towers.map(t=>t.pad));
-  for(const key of this.shots.keys())if(!active.has(key)){this.shots.delete(key);this.levels.delete(key);this.plantBorn.delete(key);this.bloomClock.delete(key);}
+  for(const key of this.shots.keys())if(!active.has(key)){this.shots.delete(key);this.levels.delete(key);this.adaptKey.delete(key);this.plantBorn.delete(key);this.bloomClock.delete(key);}
 
   if((state.wave||0)>this.lastWave){
    this.lastWave=state.wave;this.waveBannerAt=this.time;
@@ -27,14 +27,26 @@ window.GuardianCombatVfx=class {
    const prevLvl=this.levels.get(t.pad);
    if(prevLvl===undefined){
     this.levels.set(t.pad,t.level||1);this.plantBorn.set(t.pad,this.time);
+    this.adaptKey.set(t.pad,((t.adaptation||0)<<4)|(t.adaptationTier||0));
     if(padPos)this.skillBursts.push({kind:30,pos:{x:(padPos.x+.5)*60,y:(padPos.y+.5)*60},born:this.time,dur:.45});
-   }else if((t.level||1)>prevLvl){
-    this.levels.set(t.pad,t.level);this.plantBorn.set(t.pad,this.time);
-    if(padPos){
-     const gp={x:(padPos.x+.5)*60,y:(padPos.y+.5)*60};
-     this.skillBursts.push({kind:31,pos:gp,born:this.time,dur:.5});
-     this.popups.push({x:gp.x,y:gp.y-38,text:`CẤP ${t.level}!`,color:'#f8d975',born:this.time,dur:.95});
+   }else{
+    if((t.level||1)>prevLvl){
+     this.levels.set(t.pad,t.level);this.plantBorn.set(t.pad,this.time);
+     if(padPos){
+      const gp={x:(padPos.x+.5)*60,y:(padPos.y+.5)*60};
+      this.skillBursts.push({kind:31,pos:gp,born:this.time,dur:.5});
+      this.popups.push({x:gp.x,y:gp.y-38,text:`CẤP ${t.level}!`,color:'#f8d975',born:this.time,dur:.95});
+     }
     }
+    const ak=((t.adaptation||0)<<4)|(t.adaptationTier||0),prevAk=this.adaptKey.get(t.pad);
+    if(prevAk!==undefined&&(t.adaptationTier||0)>0&&ak!==prevAk&&padPos){
+     const aNames=['','PHÁ GIÁP','PHẢN XẠ','KHÁNG NHIỄU','DIỆT BOSS','CỘNG SINH'];
+     const rom=t.adaptationTier===1?'I':t.adaptationTier===2?'II':'III';
+     const gp={x:(padPos.x+.5)*60,y:(padPos.y+.5)*60};
+     this.skillBursts.push({kind:32,pos:gp,born:this.time,dur:.65});
+     this.popups.push({x:gp.x,y:gp.y-50,text:`THÍCH NGHI: ${aNames[t.adaptation]||''} ${rom}!`,color:'#78f5d4',born:this.time,dur:1.25});
+    }
+    this.adaptKey.set(t.pad,ak);
    }
 
    if(t.kind===2&&padPos){
@@ -151,8 +163,8 @@ window.GuardianCombatVfx=class {
   for(const s of this.skillBursts){
    const t=Math.min(1,(this.time-s.born)/s.dur);
    ctx.save();ctx.globalAlpha=1-t;ctx.lineWidth=2.5;
-   const col=s.kind===10?'#7ee3ff':s.kind===11?'#75eb92':s.kind===12?'#ff863d':s.kind===13||s.kind===31?'#f7d66b':'#84e69f';
-   const maxR=s.kind===10?180:s.kind===11?120:s.kind===12?180:52;
+   const col=s.kind===32?'#78f5d4':s.kind===10?'#7ee3ff':s.kind===11?'#75eb92':s.kind===12?'#ff863d':s.kind===13||s.kind===31?'#f7d66b':'#84e69f';
+   const maxR=s.kind===10?180:s.kind===11?120:s.kind===12?180:s.kind===32?68:52;
    ctx.strokeStyle=col;ctx.beginPath();ctx.arc(s.pos.x,s.pos.y,12+t*maxR,0,Math.PI*2);ctx.stroke();
    if(s.kind===10){
     for(let i=0;i<8;i++){const a=i*Math.PI*.25,d=(.2+(i%3)*.28)*140,rx=s.pos.x+Math.cos(a)*d,ry=s.pos.y+Math.sin(a)*d-(1-t)*28;ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-3,ry+12);ctx.stroke();}

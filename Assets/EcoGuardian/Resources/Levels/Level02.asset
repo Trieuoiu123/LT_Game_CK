@@ -20,102 +20,98 @@ MonoBehaviour:
     routes:
     - points:
       - x: -1
-        y: 2
-      - x: 4
-        y: 2
-      - x: 4
-        y: 7
-      - x: 10
-        y: 7
-      - x: 10
+        y: 1
+      - x: 6
+        y: 1
+      - x: 6
         y: 4
-      - x: 16
+      - x: 13
         y: 4
-      - x: 16
+      - x: 13
         y: 5
       - x: 19
         y: 5
     - points:
       - x: -1
-        y: 9
-      - x: 7
-        y: 9
-      - x: 7
-        y: 7
+        y: 8
+      - x: 5
+        y: 8
+      - x: 5
+        y: 6
       - x: 10
-        y: 7
+        y: 6
       - x: 10
         y: 4
-      - x: 16
+      - x: 13
         y: 4
-      - x: 16
+      - x: 13
         y: 5
       - x: 19
         y: 5
     pads:
     - position:
-        x: 3
-        y: 3
+        x: 5
+        y: 2
       trap: 0
       polluted: 0
     - position:
-        x: 5
-        y: 6
+        x: 9
+        y: 5
       trap: 1
       polluted: 0
     - position:
-        x: 8
-        y: 6
+        x: 7
+        y: 3
       trap: 0
       polluted: 0
     - position:
         x: 11
-        y: 5
-      trap: 0
-      polluted: 0
-    - position:
-        x: 13
         y: 3
       trap: 0
       polluted: 0
     - position:
-        x: 15
+        x: 12
         y: 5
+      trap: 0
+      polluted: 0
+    - position:
+        x: 14
+        y: 3
       trap: 1
       polluted: 0
     - position:
-        x: 3
+        x: 4
+        y: 7
+      trap: 0
+      polluted: 0
+    - position:
+        x: 8
+        y: 7
+      trap: 0
+      polluted: 0
+    - position:
+        x: 14
         y: 6
       trap: 0
       polluted: 0
     - position:
-        x: 9
-        y: 4
-      trap: 0
-      polluted: 0
-    - position:
-        x: 6
-        y: 8
-      trap: 0
-      polluted: 0
-    - position:
-        x: 9
-        y: 8
+        x: 3
+        y: 2
       trap: 0
       polluted: 0
     - position:
         x: 1
-        y: 6
+        y: 5
+      trap: 0
+      polluted: 1
+    - position:
+        x: 2
+        y: 5
       trap: 0
       polluted: 1
     - position:
         x: 2
         y: 6
-      trap: 0
-      polluted: 1
-    - position:
-        x: 2
-        y: 7
       trap: 0
       polluted: 1
     waves:

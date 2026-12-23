@@ -12,10 +12,13 @@ namespace EcoGuardian
         const float Width = 1600, Height = 1000, Cell = 56, BX = 48, BY = 190;
         readonly Dictionary<string, Texture2D> art = new Dictionary<string, Texture2D>();
         readonly Dictionary<EnemyKind, Texture2D> enemyTexCache = new Dictionary<EnemyKind, Texture2D>();
+        readonly HashSet<Fx> seenAudioFx = new HashSet<Fx>();
+        readonly List<float> pendingImpactTimers = new List<float>();
         readonly GuardianVfx vfx = new GuardianVfx();
         readonly PathRenderer pathRenderer = new PathRenderer();
         readonly BuildPadView buildPadView = new BuildPadView();
         readonly BattlefieldHud hud = new BattlefieldHud();
+        readonly GuardianBestiary bestiary = new GuardianBestiary();
 
         readonly string[] towerNames = { "Cây Gai", "Nấm Băng", "Hoa Sinh Khí", "Quả Nổ", "Cây Độc" };
         readonly string[] skillNames = { "Mưa Rừng", "Rễ Đại Ngàn", "Sức Mạnh Cổ Thụ" };
@@ -28,7 +31,9 @@ namespace EcoGuardian
         int choosing = -1, skill = -1;
         Tower selected;
         public string entryScreen = "menu";
-        bool resultSaved, showHelp, showSettings, titanSeen;
+        bool resultSaved, showHelp, showSettings, showBestiary, titanSeen, endlessNewRecord;
+        int gameSpeed = 1, endlessRecordBeforeRun;
+        Difficulty selectedDifficulty = Difficulty.Normal;
         float shakeLeft;
         int introStep = -1;
         float menuTime;
@@ -36,6 +41,7 @@ namespace EcoGuardian
         Phase lastState = Phase.Prepare;
         AudioSource music, sound;
         AudioBank audioBank;
+        GuardianAudioController audioController;
         string saveWarning = "";
         float warningTimer;
 
@@ -109,20 +115,20 @@ namespace EcoGuardian
             save = LoadSaveFromDisk(SavePath, out saveWarning);
             if (!string.IsNullOrEmpty(saveWarning)) warningTimer = 6f;
 
-            // Keep exactly two AudioSource components (required by SceneSmokeTests).
+            // Keep exactly two AudioSource components directly on GuardianGame (required by SceneSmokeTests).
+            // Additional crossfade/ambience AudioSources live on a child GameObject created by GuardianAudioController.
             music = gameObject.AddComponent<AudioSource>();
             sound = gameObject.AddComponent<AudioSource>();
             audioBank = new AudioBank(sound);
-            audioBank.SetEnabled(save.sfx);
-            music.clip = Resources.Load<AudioClip>("Audio/forest");
-            music.loop = true;
-            music.volume = 0.45f;
-            if (save.music && music.clip != null) music.Play();
+            audioController = new GuardianAudioController(transform, music, audioBank);
+            audioController.SetMusicEnabled(save.music);
+            audioController.SetSfxEnabled(save.sfx);
 
             screen = entryScreen;
             game = new Simulation(Campaign.Create(1), save);
             lastState = game.State;
             vfx.Reset(1);
+            SyncAudioState(true);
 
             var cam = Camera.main;
             if (cam == null)
@@ -166,6 +172,8 @@ namespace EcoGuardian
             float unscaled = Time.unscaledDeltaTime;
             menuTime += unscaled;
             if (warningTimer > 0) warningTimer = Mathf.Max(0, warningTimer - unscaled);
+            SyncAudioState();
+            audioController?.Tick(unscaled);
 
             if (screen == "play")
             {
@@ -174,16 +182,17 @@ namespace EcoGuardian
 
                 if (Input.GetKeyDown(KeyCode.Escape))
                 {
-                    if (showHelp) showHelp = false;
-                    else if (showSettings) showSettings = false;
+                    if (showHelp) { showHelp = false; audioBank?.PlayUiClick(); }
+                    else if (showSettings) { showSettings = false; audioBank?.PlayUiClick(); }
+                    else if (showBestiary) { showBestiary = false; audioBank?.PlayUiClick(); }
                     else if (choosing >= 0 || skill >= 0 || selected != null) { choosing = -1; skill = -1; selected = null; }
-                    else { game.TogglePause(); audioBank.PlayUiClick(); }
+                    else { game.TogglePause(); audioBank?.PlayUiClick(); }
                 }
                 if (Input.GetMouseButtonDown(1)) { choosing = -1; skill = -1; selected = null; }
 
                 HandleHotkeys();
 
-                float remaining = Mathf.Min(unscaled, 0.25f);
+                float remaining = Mathf.Min(unscaled, 0.25f) * gameSpeed;
                 float simDelta = 0f;
                 while (remaining > 0)
                 {
@@ -196,27 +205,78 @@ namespace EcoGuardian
 
                 if (game.Tutorial >= 1 && choosing >= 0 && game.Tutorial < 4) choosing = -1;
                 vfx.Sync(game, simDelta, unscaled);
+                SyncCombatAudio(simDelta);
 
                 if (!titanSeen && game.Enemies.Exists(e => e.kind == EnemyKind.Titan)) { titanSeen = true; shakeLeft = 1f; }
                 if (game.TreeFlash > 0) shakeLeft = Mathf.Max(shakeLeft, 0.22f);
-                if (game.Kills > lastKills) { audioBank.PlayKill(); lastKills = game.Kills; }
-                if (game.Wave > lastWave) { audioBank.PlayWaveStart(); lastWave = game.Wave; }
+                if (game.Kills > lastKills) { audioBank?.PlayKill(); lastKills = game.Kills; }
+                if (game.Wave > lastWave)
+                {
+                    lastWave = game.Wave;
+                    if (IsBossOrHeavyWave(game.Wave)) audioBank?.PlayBossWarning();
+                    else audioBank?.PlayWaveStart();
+                }
 
                 if (game.State != lastState)
                 {
-                    if (lastState == Phase.Combat && game.State == Phase.Prepare && game.Wave > 0) audioBank.PlayWaveClear();
-                    else if (game.State == Phase.Victory) audioBank.PlayVictory();
-                    else if (game.State == Phase.Defeat) audioBank.PlayDefeat();
+                    if (lastState == Phase.Combat && game.State == Phase.Prepare && game.Wave > 0) audioBank?.PlayWaveClear();
+                    else if (game.State == Phase.Victory) audioBank?.PlayVictory();
+                    else if (game.State == Phase.Defeat) audioBank?.PlayDefeat();
                     lastState = game.State;
                 }
 
-                if (game.State == Phase.Victory && !resultSaved) { Persist(); resultSaved = true; }
+                if (game.Endless && game.Wave > 0 && save.bestEndlessWave > endlessRecordBeforeRun)
+                {
+                    endlessNewRecord = true;
+                    endlessRecordBeforeRun = save.bestEndlessWave;
+                    Persist();
+                }
+
+                if ((game.State == Phase.Victory || (game.Endless && game.State == Phase.Defeat)) && !resultSaved) { Persist(); resultSaved = true; }
+            }
+        }
+
+        void SyncCombatAudio(float simDelta)
+        {
+            if (game == null || audioBank == null) return;
+
+            foreach (var fx in game.Effects)
+            {
+                if (!seenAudioFx.Add(fx)) continue;
+                if (fx.kind == 0 || fx.kind == 1 || fx.kind == 4)
+                {
+                    audioBank.PlayShoot((TowerKind)fx.kind);
+                    if (pendingImpactTimers.Count < 16)
+                        pendingImpactTimers.Add(0.24f);
+                }
+                else if (fx.kind == 14)
+                {
+                    audioBank.PlayBombExplode();
+                }
+                else if (fx.kind == 32)
+                {
+                    audioBank.PlayAdapt();
+                }
+            }
+            seenAudioFx.RemoveWhere(f => !game.Effects.Contains(f));
+
+            if (simDelta > 0f)
+            {
+                for (int i = pendingImpactTimers.Count - 1; i >= 0; i--)
+                {
+                    pendingImpactTimers[i] -= simDelta;
+                    if (pendingImpactTimers[i] <= 0f)
+                    {
+                        pendingImpactTimers.RemoveAt(i);
+                        audioBank.PlayProjectileHit();
+                    }
+                }
             }
         }
 
         void HandleHotkeys()
         {
-            if (showHelp || showSettings || game.State == Phase.Paused || game.State == Phase.Victory || game.State == Phase.Defeat) return;
+            if (showHelp || showSettings || showBestiary || game.State == Phase.Paused || game.State == Phase.Victory || game.State == Phase.Defeat) return;
             for (int i = 0; i < 5; i++)
             {
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i) && Rules.TowerUnlocked((TowerKind)i, game.Level.index))
@@ -230,10 +290,16 @@ namespace EcoGuardian
             if (Input.GetKeyDown(KeyCode.Q)) TryArmOrCastSkill(0);
             if (Input.GetKeyDown(KeyCode.W)) TryArmOrCastSkill(1);
             if (Input.GetKeyDown(KeyCode.E)) TryArmOrCastSkill(2);
+            if (Input.GetKeyDown(KeyCode.F)) { gameSpeed = gameSpeed == 1 ? 2 : 1; audioBank?.PlayUiClick(); }
             if (Input.GetKeyDown(KeyCode.Space) && game.State == Phase.Prepare)
             {
-                if (game.StartWave()) audioBank.PlayWaveStart();
+                game.StartWave();
             }
+        }
+
+        bool IsBossOrHeavyWave(int waveNumber)
+        {
+            return game != null && game.IsBossWave(waveNumber);
         }
 
         void TryArmOrCastSkill(int idx)
@@ -256,21 +322,32 @@ namespace EcoGuardian
 
         public void StartStage(int stage)
         {
-            if (stage < 1 || stage > 5 || stage > save.unlocked) return;
+            StartStageMode(stage, false, Difficulty.Normal, false);
+        }
+
+        public void StartStageMode(int stage, bool bypassLock, Difficulty difficulty, bool endless)
+        {
+            if (stage < 1 || stage > 5 || (!bypassLock && stage > save.unlocked)) return;
             var asset = Resources.Load<LevelData>("Levels/Level" + stage.ToString("00"));
-            game = new Simulation(asset != null ? asset.configuration : Campaign.Create(stage), save);
+            game = new Simulation(asset != null ? asset.configuration : Campaign.Create(stage), save, 42, difficulty, endless);
             vfx.Reset(stage);
+            seenAudioFx.Clear();
+            pendingImpactTimers.Clear();
             pathRenderer.EnsureStage(game.Level, Cell);
             screen = "play";
             selected = null;
             choosing = -1;
             skill = -1;
+            gameSpeed = 1;
             resultSaved = false;
             lastKills = 0;
             lastWave = 0;
             lastState = game.State;
             titanSeen = false;
-            introStep = stage == 1 ? 0 : -1;
+            endlessRecordBeforeRun = save.bestEndlessWave;
+            endlessNewRecord = false;
+            introStep = (stage == 1 && !endless) ? 0 : -1;
+            SyncAudioState(true);
         }
 
         void EnsureStyles()
@@ -326,7 +403,7 @@ namespace EcoGuardian
             pointer = (new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) - offset) / scale;
 
             Fill(new Rect(0, 0, Width, Height), new Color(0.024f, 0.068f, 0.064f));
-            bool overlay = showHelp || showSettings;
+            bool overlay = showHelp || showSettings || showBestiary;
             GUI.enabled = !overlay;
 
             if (screen == "play")
@@ -345,6 +422,7 @@ namespace EcoGuardian
             GUI.enabled = true;
             if (showHelp) Help();
             if (showSettings) Settings();
+            if (showBestiary) bestiary.Draw(vfx, CurrentPalette(), CurrentStyles(), Fill, Text, ShadowText, Sprite, Btn, () => showBestiary = false);
             if (!string.IsNullOrEmpty(saveWarning) && (warningTimer > 0 || saveWarning.Contains("Không")))
             {
                 vfx.DrawRoundedBox(new Rect(48, 956, 760, 32), new Color(0.14f, 0.22f, 0.18f, 0.94f), gold, 1.5f);
@@ -440,6 +518,18 @@ namespace EcoGuardian
             Func<V, Vector2> toLocal = v => new Vector2((v.x + 0.5f) * Cell, (v.y + 0.5f) * Cell);
             var mouseV = new V((pointer.x - BX) / Cell - 0.5f, (pointer.y - BY) / Cell - 0.5f);
             int hoveredPad = (interactive && bounds.Contains(pointer)) ? FindPad(mouseV) : -1;
+            int hoveredPortal = -1;
+            if (interactive && bounds.Contains(pointer) && (game.Endless || game.Wave < game.Level.waves.Count))
+            {
+                for (int i = 0; i < game.Level.routes.Count; i++)
+                {
+                    if (V.Distance(PathRenderer.PortalGridPos(game.Level.routes[i]), mouseV) < 0.72f)
+                    {
+                        hoveredPortal = i;
+                        break;
+                    }
+                }
+            }
             var propsSheet = Art("props-painted");
 
             pathRenderer.EnsureStage(game.Level, Cell);
@@ -473,7 +563,7 @@ namespace EcoGuardian
                 pathRenderer.DrawPrepareRouteOverlay(menuTime, 0.92f);
 
             vfx.DrawProps(propsSheet, toLocal);
-            pathRenderer.DrawSpawnPortals(game.Level, propsSheet, vfx, toLocal, menuTime, badge);
+            pathRenderer.DrawSpawnPortals(game.Level, propsSheet, vfx, toLocal, menuTime, badge, hoveredPortal, interactive && game.State == Phase.Prepare && (game.Endless || game.Wave < game.Level.waves.Count));
             buildPadView.DrawPads(game, interactive ? choosing : -1, hoveredPad, menuTime, propsSheet, vfx, toLocal);
 
             // Enemy ground auras (Jammer EMP & Boss Shockwave) clipped inside battlefield
@@ -547,7 +637,9 @@ namespace EcoGuardian
                 GUI.DrawTexture(new Rect(p.x - 36, p.y - 18, 72, 46), vfx.SoftCircle);
                 GUI.color = Color.white;
 
-                Color tierColor = t.level == 3 ? gold : t.level == 2 ? mint : new Color(0.45f, 0.62f, 0.52f, 0.7f);
+                Color tierColor = t.level == 3
+                    ? (t.branch == TowerBranch.PathB ? new Color(0.45f, 0.88f, 1f) : gold)
+                    : t.level == 2 ? mint : new Color(0.45f, 0.62f, 0.52f, 0.7f);
                 if (t.level >= 2) vfx.DrawCrispRing(p + new Vector2(0, 8), 26f + t.level * 2f, new Color(tierColor.r, tierColor.g, tierColor.b, t.level == 3 ? 0.78f : 0.50f));
                 if (game.UltimateLeft > 0 && t.kind != TowerKind.Bloom && t.kind != TowerKind.Bomb)
                 {
@@ -696,6 +788,8 @@ namespace EcoGuardian
             if (!interactive) return;
 
             vfx.DrawWaveBanner(bounds, bannerTitle, bannerSub);
+            if (hoveredPortal >= 0 && (game.Endless || game.Wave < game.Level.waves.Count))
+                DrawWavePreviewTooltip(bounds, hoveredPortal);
 
             if (Event.current.type == EventType.MouseUp && Event.current.button == 0 && bounds.Contains(pointer) && GUI.enabled && game.State != Phase.Paused && game.State != Phase.Victory && game.State != Phase.Defeat)
             {
@@ -722,19 +816,93 @@ namespace EcoGuardian
             return -1;
         }
 
+        Dictionary<EnemyKind, int> NextWaveCountsForLane(int lane)
+        {
+            var counts = new Dictionary<EnemyKind, int>();
+            int nextWave = game.Wave + 1;
+            if (!game.Endless && nextWave > game.Level.waves.Count) return counts;
+            var def = game.GetWaveDefinition(nextWave);
+            if (def == null || def.groups == null) return counts;
+            int routeCount = Mathf.Max(1, game.Level.routes.Count);
+            int cursor = 0;
+            foreach (var g in def.groups)
+            {
+                for (int i = 0; i < g.count; i++)
+                {
+                    int targetLane = g.kind >= EnemyKind.Heavy ? 0 : cursor++ % routeCount;
+                    if (targetLane == lane)
+                        counts[g.kind] = counts.TryGetValue(g.kind, out int c) ? c + 1 : 1;
+                }
+            }
+            return counts;
+        }
+
+        string NextWaveSummary()
+        {
+            int nextWave = game.Wave + 1;
+            if (!game.Endless && nextWave > game.Level.waves.Count) return "";
+            var def = game.GetWaveDefinition(nextWave);
+            if (def == null || def.groups == null) return "";
+            var totals = new Dictionary<EnemyKind, int>();
+            foreach (var g in def.groups)
+                totals[g.kind] = totals.TryGetValue(g.kind, out int c) ? c + g.count : g.count;
+            var parts = new List<string>();
+            foreach (var kv in totals)
+                parts.Add(kv.Value + " " + GuardianBestiary.EnemyName(kv.Key));
+            return string.Join(" • ", parts.ToArray());
+        }
+
+        void DrawWavePreviewTooltip(Rect bounds, int lane)
+        {
+            var counts = NextWaveCountsForLane(lane);
+            var portalScreen = Pos(PathRenderer.PortalGridPos(game.Level.routes[lane]));
+            int rowCount = Mathf.Max(1, counts.Count);
+            float w = 276f;
+            float h = 52f + rowCount * 34f;
+            float tx = Mathf.Clamp(portalScreen.x + 28f, bounds.x + 8f, bounds.xMax - w - 8f);
+            float ty = Mathf.Clamp(portalScreen.y - h * 0.4f, bounds.y + 8f, bounds.yMax - h - 8f);
+
+            vfx.DrawRoundedBox(new Rect(tx, ty, w, h), new Color(0.05f, 0.13f, 0.11f, 0.96f), gold, 1.6f);
+            string header = game.Endless
+                ? "CỔNG " + (lane + 1) + " • VÔ TẬN ĐỢT " + (game.Wave + 1)
+                : "CỔNG " + (lane + 1) + " • ĐỢT " + (game.Wave + 1) + " / 5";
+            Text(new Rect(tx + 12, ty + 8, w - 24, 24), header, smallBold, gold);
+            Fill(new Rect(tx + 12, ty + 34, w - 24, 1f), new Color(0.35f, 0.52f, 0.42f, 0.7f));
+
+            float ry = ty + 42f;
+            if (counts.Count == 0)
+            {
+                Text(new Rect(tx + 12, ry, w - 24, 26), "Không có địch từ cổng này", small, muted);
+                return;
+            }
+            foreach (var kv in counts)
+            {
+                var tex = EnemyArt(kv.Key);
+                if (tex != null) GUI.DrawTexture(new Rect(tx + 12, ry, 26, 26), tex, ScaleMode.ScaleToFit);
+                bool isBoss = kv.Key >= EnemyKind.Heavy;
+                Text(new Rect(tx + 44, ry + 2, 148, 24), GuardianBestiary.EnemyName(kv.Key), smallBold, isBoss ? gold : ink);
+                Text(new Rect(tx + 190, ry + 2, 74, 24), "x" + kv.Value, labelRight, isBoss ? new Color(1f, 0.58f, 0.42f) : mint);
+                ry += 34f;
+            }
+        }
+
         void DrawGame()
         {
             var pal = CurrentPalette();
             var st = CurrentStyles();
 
-            hud.DrawTopHud(game, vfx, pal, st, Fill, Text, ShadowText, Btn, () => game.TogglePause());
+            hud.DrawTopHud(
+                game, gameSpeed, vfx, pal, st, Fill, Text, ShadowText, Btn,
+                onOpenBestiary: () => showBestiary = true,
+                onToggleSpeed: () => gameSpeed = gameSpeed == 1 ? 2 : 1,
+                onPause: () => game.TogglePause());
             DrawMap(true);
             hud.DrawSidebar(
-                game, selected, skill, towerNames, skillNames, vfx, pal, st, Fill, Text, Btn,
-                onStartWave: () => { if (game.StartWave()) audioBank.PlayWaveStart(); },
+                game, selected, skill, towerNames, skillNames, NextWaveSummary(), vfx, pal, st, Fill, Text, Btn,
+                onStartWave: () => { game.StartWave(); },
                 onRepair: () => { if (game.Repair()) audioBank.PlayRepair(); },
                 onCyclePriority: t => { t.priority = (Priority)(((int)t.priority + 1) % 3); },
-                onUpgrade: t => { if (game.Upgrade(t)) audioBank.PlayUpgrade(); },
+                onUpgrade: (t, branch) => { if (game.Upgrade(t, branch)) audioBank.PlayUpgrade(); },
                 onSell: t => { if (game.Sell(t)) { audioBank.PlaySell(); selected = null; } },
                 onSkill: i =>
                 {
@@ -786,19 +954,20 @@ namespace EcoGuardian
             ShadowText(new Rect(96, 176, 920, 88), "ECO GUARDIAN", heroTitle, ink);
             Text(new Rect(100, 282, 700, 88), "Hãy đánh thức những người bảo vệ.\nGiữ lấy nguồn sống cuối cùng của khu rừng.", label);
 
-            string[] opts = { "Chơi tiếp", "Chọn màn", "Nâng cấp vĩnh viễn", "Hướng dẫn", "Cài đặt", "Thoát" };
+            string[] opts = { "Chơi tiếp", "Chọn màn", "Nâng cấp vĩnh viễn", "Sổ tay Đại Ngàn", "Hướng dẫn", "Cài đặt", "Thoát" };
             for (int i = 0; i < opts.Length; i++)
             {
-                if (Btn(new Rect(100, 410 + i * 64, 420, 52), opts[i], true, i == 0))
+                if (Btn(new Rect(100, 392 + i * 58, 420, 48), opts[i], true, i == 0))
                 {
                     switch (i)
                     {
                         case 0: StartStage(ContinueStage()); break;
                         case 1: screen = "levels"; break;
                         case 2: screen = "upgrades"; break;
-                        case 3: showHelp = true; break;
-                        case 4: showSettings = true; break;
-                        case 5: Application.Quit(); break;
+                        case 3: showBestiary = true; break;
+                        case 4: showHelp = true; break;
+                        case 5: showSettings = true; break;
+                        case 6: Application.Quit(); break;
                     }
                 }
             }
@@ -817,23 +986,46 @@ namespace EcoGuardian
         void LevelSelect()
         {
             Backdrop();
-            ShadowText(new Rect(80, 64, 1000, 60), "HÀNH TRÌNH CỦA AN", title, ink);
-            Text(new Rect(82, 128, 1200, 36), "Mỗi chiến thắng mở chương tiếp theo. Giữ ít nhất 80% HP cây để nhận 3 sao.", small, mint);
+            ShadowText(new Rect(80, 48, 860, 56), "HÀNH TRÌNH CỦA AN", title, ink);
+            Text(new Rect(82, 108, 920, 30), "Mở sẵn toàn bộ 5 chương & Vô tận. Giữ ≥80% HP cây để đạt 3 sao.", small, mint);
+
+            // Difficulty selector
+            if (Btn(new Rect(1060, 58, 190, 46), "Thường", true, selectedDifficulty == Difficulty.Normal))
+                selectedDifficulty = Difficulty.Normal;
+            if (Btn(new Rect(1264, 58, 256, 46), "Khó (+25% HP, -20 SK)", true, selectedDifficulty == Difficulty.Hard))
+                selectedDifficulty = Difficulty.Hard;
+
             string[] stageIcons = { "thorn", "frost", "poison", "enemy_jammer", "enemy_titan" };
 
             for (int i = 0; i < 5; i++)
             {
                 var l = Campaign.Create(i + 1);
-                float y = 200 + i * 128;
-                bool open = i + 1 <= save.unlocked;
-                vfx.DrawRoundedBox(new Rect(80, y, 1440, 108), open ? cardBg : new Color(0.05f, 0.10f, 0.09f, 0.85f), open ? panelBorder : new Color(0.16f, 0.22f, 0.19f), 1.5f);
-                Sprite(stageIcons[i], new Rect(100, y + 14, 80, 80), open ? Color.white : new Color(0.4f, 0.45f, 0.42f));
-                Text(new Rect(200, y + 18, 860, 36), "CHƯƠNG " + (i + 1).ToString("00") + "   •   " + l.title, label, open ? ink : muted);
-                Text(new Rect(202, y + 58, 860, 30), l.subtitle, small);
-                vfx.DrawStarRow(new Vector2(1110, y + 36), save.stars[i], 3, 32f, 8f, gold, new Color(0.28f, 0.38f, 0.34f));
-                if (Btn(new Rect(1300, y + 25, 194, 58), open ? "Chơi" : "Đang khóa", open, open)) StartStage(i + 1);
+                float y = 162 + i * 108;
+                vfx.DrawRoundedBox(new Rect(80, y, 1440, 96), cardBg, panelBorder, 1.5f);
+                Sprite(stageIcons[i], new Rect(100, y + 10, 76, 76), Color.white);
+                Text(new Rect(198, y + 14, 780, 32), "CHƯƠNG " + (i + 1).ToString("00") + "   •   " + l.title, label, ink);
+                Text(new Rect(200, y + 50, 780, 28), l.subtitle, small);
+                if (save.hardCleared != null && save.hardCleared[i])
+                {
+                    vfx.DrawRoundedBox(new Rect(986, y + 32, 98, 30), new Color(0.26f, 0.16f, 0.08f), gold, 1.4f);
+                    Text(new Rect(986, y + 32, 98, 30), "KHÓ ✓", badge, gold);
+                }
+                vfx.DrawStarRow(new Vector2(1110, y + 32), save.stars[i], 3, 30f, 8f, gold, new Color(0.28f, 0.38f, 0.34f));
+                if (Btn(new Rect(1300, y + 21, 194, 54), "Chơi", true, true))
+                    StartStageMode(i + 1, true, selectedDifficulty, false);
             }
-            if (Btn(new Rect(80, 898, 240, 52), "Về menu")) screen = "menu";
+
+            // Endless Mode card
+            float ey = 162 + 5 * 108 + 8;
+            vfx.DrawRoundedBox(new Rect(80, ey, 1440, 102), new Color(0.10f, 0.16f, 0.18f, 0.96f), gold, 1.8f);
+            Sprite("ancient", new Rect(100, ey + 11, 80, 80), Color.white);
+            Text(new Rect(198, ey + 14, 860, 34), "CHẾ ĐỘ VÔ TẬN (ENDLESS)   •   Đền Đại Ngàn", label, gold);
+            Text(new Rect(200, ey + 52, 860, 30), "Đợt quái leo thang vô hạn • Boss mỗi 5 đợt • Đang chọn: " + (selectedDifficulty == Difficulty.Hard ? "KHÓ" : "THƯỜNG"), small, mint);
+            Text(new Rect(1060, ey + 34, 224, 34), "Kỷ lục: Wave " + save.bestEndlessWave, labelRight, gold);
+            if (Btn(new Rect(1300, ey + 24, 194, 54), "Chơi Vô tận", true, true))
+                StartStageMode(5, true, selectedDifficulty, true);
+
+            if (Btn(new Rect(80, 912, 240, 50), "Về menu")) screen = "menu";
         }
 
         void Upgrades()
@@ -896,24 +1088,51 @@ namespace EcoGuardian
             ShadowText(new Rect(465, 220, 670, 60), "ĐẠI NGÀN ĐANG CHỜ", title, ink);
             Text(new Rect(465, 305, 670, 70), "Tất cả đồng hồ, địch, hiệu ứng và tài nguyên đã dừng.", label);
             if (Btn(new Rect(465, 440, 670, 62), "Tiếp tục", true, true)) game.TogglePause();
-            if (Btn(new Rect(465, 524, 670, 62), "Chơi lại")) StartStage(game.Level.index);
+            if (Btn(new Rect(465, 524, 670, 62), "Chơi lại")) StartStageMode(game.Level.index, true, game.Difficulty, game.Endless);
             if (Btn(new Rect(465, 608, 670, 62), "Menu chính")) screen = "menu";
         }
 
         void ResultPanel()
         {
             Overlay();
+            if (game.Endless)
+            {
+                ShadowText(new Rect(465, 208, 670, 86), "KẾT THÚC VÔ TẬN • WAVE " + game.Wave, title, gold);
+                if (endlessNewRecord) Text(new Rect(465, 290, 670, 32), "KỶ LỤC MỚI! • ĐÃ LƯU WAVE " + save.bestEndlessWave, subtitle, mint);
+                Text(new Rect(465, 330, 670, 66), game.Message, label);
+                Text(new Rect(465, 424, 670, 110),
+                    "Kỷ lục cao nhất: Wave " + save.bestEndlessWave + "   •   Độ khó: " + (game.Difficulty == Difficulty.Hard ? "KHÓ" : "THƯỜNG") +
+                    "\nĐịch tiêu diệt: " + game.Kills + "   •   Tháp đã trồng: " + game.Planted +
+                    "\nThời gian: " + (int)(game.Elapsed / 60) + "p " + (int)(game.Elapsed % 60) + "g   •   Thưởng wave: " + game.RewardTotal + " SK", label, gold);
+                if (Btn(new Rect(465, 578, 670, 56), "Chơi lại Vô tận", true, true))
+                    StartStageMode(5, true, game.Difficulty, true);
+                if (Btn(new Rect(465, 650, 324, 52), "Chọn màn")) screen = "levels";
+                if (Btn(new Rect(811, 650, 324, 52), "Menu chính")) screen = "menu";
+                return;
+            }
             bool won = game.State == Phase.Victory;
             int stars = won ? Rules.Stars(game.Hp, game.MaxHp) : 0;
             ShadowText(new Rect(465, 212, 670, 90), won ? (game.Level.index == 5 ? "KHU RỪNG ĐÃ ĐƯỢC BẢO VỆ" : "ĐẠI NGÀN VẪN ĐỨNG VỮNG") : "HÃY THỬ LẠI", title, won ? mint : new Color(0.95f, 0.56f, 0.48f));
             Text(new Rect(465, 314, 670, 78), game.Message, label);
             vfx.DrawStarRow(new Vector2(465, 398), stars, 3, 38f, 10f, gold, new Color(0.28f, 0.36f, 0.32f));
             Text(new Rect(465, 452, 670, 100),
-                "Địch tiêu diệt: " + game.Kills + "   •   Tháp đã trồng: " + game.Planted +
+                "Địch tiêu diệt: " + game.Kills + "   •   Tháp đã trồng: " + game.Planted + "   •   " + (game.Difficulty == Difficulty.Hard ? "CHẾ ĐỘ KHÓ" : "THƯỜNG") +
                 "\nHP cây: " + Mathf.CeilToInt(game.Hp) + " / " + game.MaxHp + "   •   Thời gian: " + (int)(game.Elapsed / 60) + "p " + (int)(game.Elapsed % 60) + "g" +
                 "\nThưởng wave thực nhận: " + game.RewardTotal + " Sinh Khí", label, gold);
-            if (Btn(new Rect(465, 578, 670, 56), won && game.Level.index < 5 ? "Chương tiếp theo" : "Thử lại", true, true))
-                StartStage(won && game.Level.index < 5 ? game.Level.index + 1 : game.Level.index);
+            if (won && game.Level.index == 5)
+            {
+                if (Btn(new Rect(465, 578, 324, 56), "Chơi tiếp Vô tận (Wave 6+)", true, true))
+                {
+                    if (game.ContinueEndless()) { resultSaved = false; SyncAudioState(); }
+                }
+                if (Btn(new Rect(811, 578, 324, 56), "Chơi lại", true, false))
+                    StartStageMode(5, true, game.Difficulty, false);
+            }
+            else
+            {
+                if (Btn(new Rect(465, 578, 670, 56), won && game.Level.index < 5 ? "Chương tiếp theo" : "Thử lại", true, true))
+                    StartStageMode(won && game.Level.index < 5 ? game.Level.index + 1 : game.Level.index, true, game.Difficulty, false);
+            }
             if (Btn(new Rect(465, 650, 324, 52), "Chọn màn")) screen = "levels";
             if (Btn(new Rect(811, 650, 324, 52), "Menu chính")) screen = "menu";
         }
@@ -930,29 +1149,84 @@ namespace EcoGuardian
             if (Btn(new Rect(465, 712, 670, 56), "Đã hiểu", true, true)) showHelp = false;
         }
 
+        void SyncAudioState(bool immediate = false)
+        {
+            if (audioController == null) return;
+            if (screen == "play")
+            {
+                bool isBossPhase = game != null && game.Wave > 0 && IsBossOrHeavyWave(game.Wave) && game.State != Phase.Victory && game.State != Phase.Defeat;
+                audioController.SetMusicTrack(isBossPhase ? "bgm_boss" : "bgm_battle", immediate);
+                float streamBlend = (game != null && game.Level != null && game.Level.index == 2) ? 0.55f : 0.25f;
+                audioController.SetGameplayAmbience(true, streamBlend);
+            }
+            else
+            {
+                audioController.SetMusicTrack("bgm_menu", immediate);
+                audioController.SetGameplayAmbience(false, 0f);
+            }
+        }
+
+        void DrawVolumeRow(Rect row, string labelText, float value, Action<float> onChange)
+        {
+            int pct = Mathf.RoundToInt(Mathf.Clamp01(value) * 100f);
+            Text(new Rect(row.x, row.y, row.width - 70f, 24f), labelText, smallBold, ink);
+            Text(new Rect(row.x + row.width - 70f, row.y, 70f, 24f), pct + "%", labelRight, gold);
+
+            float barY = row.y + 30f;
+            float btnW = 46f;
+            float barX = row.x + btnW + 12f;
+            float barW = row.width - (btnW + 12f) * 2f;
+            var trackRect = new Rect(barX, barY + 6f, barW, 20f);
+
+            if (Btn(new Rect(row.x, barY, btnW, 32f), "-"))
+                onChange?.Invoke(Mathf.Clamp01(Mathf.Round((value - 0.1f) * 10f) / 10f));
+
+            vfx.DrawRoundedBox(trackRect, new Color(0.03f, 0.08f, 0.07f), panelBorder, 1.2f);
+            float fillW = Mathf.Max(0f, (trackRect.width - 4f) * Mathf.Clamp01(value));
+            if (fillW > 0f) Fill(new Rect(trackRect.x + 2f, trackRect.y + 2f, fillW, trackRect.height - 4f), mint);
+
+            var evt = Event.current;
+            if ((evt.type == EventType.MouseDown || evt.type == EventType.MouseDrag) && evt.button == 0 && trackRect.Contains(pointer))
+            {
+                float newVal = Mathf.Clamp01((pointer.x - trackRect.x) / trackRect.width);
+                onChange?.Invoke(newVal);
+                evt.Use();
+            }
+
+            if (Btn(new Rect(barX + barW + 12f, barY, btnW, 32f), "+"))
+                onChange?.Invoke(Mathf.Clamp01(Mathf.Round((value + 0.1f) * 10f) / 10f));
+        }
+
         void Settings()
         {
             Overlay();
-            ShadowText(new Rect(465, 225, 670, 60), "CÀI ĐẶT", title, gold);
-            if (Btn(new Rect(465, 355, 670, 60), "Nhạc nền: " + (save.music ? "Bật" : "Tắt"), true, save.music))
+            ShadowText(new Rect(465, 210, 670, 56), "CÀI ĐẶT", title, gold);
+            if (Btn(new Rect(465, 290, 670, 52), "Nhạc nền: " + (save.music ? "Bật" : "Tắt"), true, save.music))
             {
                 save.music = !save.music;
-                if (save.music && music.clip != null) music.Play();
-                else music.Stop();
+                audioController?.SetMusicEnabled(save.music);
                 Persist();
             }
-            if (Btn(new Rect(465, 440, 670, 60), "Hiệu ứng âm thanh: " + (save.sfx ? "Bật" : "Tắt"), true, save.sfx))
+            if (audioController != null)
+            {
+                DrawVolumeRow(new Rect(465, 354, 670, 64), "Âm lượng nhạc nền", audioController.MusicVolume, v => audioController.SetMusicVolume(v));
+            }
+            if (Btn(new Rect(465, 434, 670, 52), "Hiệu ứng & môi trường: " + (save.sfx ? "Bật" : "Tắt"), true, save.sfx))
             {
                 save.sfx = !save.sfx;
-                audioBank.SetEnabled(save.sfx);
+                audioController?.SetSfxEnabled(save.sfx);
                 Persist();
             }
-            if (Btn(new Rect(465, 525, 670, 60), "Rung màn hình: " + (save.shake ? "Bật" : "Tắt"), true, save.shake))
+            if (audioController != null)
+            {
+                DrawVolumeRow(new Rect(465, 498, 670, 64), "Âm lượng SFX & môi trường", audioController.SfxVolume, v => audioController.SetSfxVolume(v));
+            }
+            if (Btn(new Rect(465, 582, 670, 52), "Rung màn hình: " + (save.shake ? "Bật" : "Tắt"), true, save.shake))
             {
                 save.shake = !save.shake;
                 Persist();
             }
-            if (Btn(new Rect(465, 712, 670, 56), "Đóng", true, true)) showSettings = false;
+            if (Btn(new Rect(465, 720, 670, 54), "Đóng", true, true)) showSettings = false;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]

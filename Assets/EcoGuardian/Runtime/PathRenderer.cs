@@ -171,13 +171,27 @@ namespace EcoGuardian
             GUI.color = Color.white;
         }
 
-        public void DrawSpawnPortals(Level level, Texture2D propsSheet, GuardianVfx vfx, Func<V, Vector2> toScreen, float time, GUIStyle arrowStyle)
+        public static V PortalGridPos(Route route)
         {
-            foreach (var route in level.routes)
+            if (route == null || route.points.Count == 0) return new V(0.5f, 5f);
+            return new V(Mathf.Clamp(route.points[0].x + 0.55f, 0.25f, 18.75f), Mathf.Clamp(route.points[0].y + 0.1f, 0.4f, 9.6f));
+        }
+
+        public void DrawSpawnPortals(Level level, Texture2D propsSheet, GuardianVfx vfx, Func<V, Vector2> toScreen, float time, GUIStyle arrowStyle, int hoveredPortal = -1, bool showPreviewCue = false)
+        {
+            for (int i = 0; i < level.routes.Count; i++)
             {
+                var route = level.routes[i];
                 if (route.points.Count < 2) continue;
-                V entry = new V(Mathf.Clamp(route.points[0].x + 0.55f, 0.2f, 18.8f), Mathf.Clamp(route.points[0].y + 0.1f, 0.4f, 9.8f));
+                V entry = PortalGridPos(route);
                 var p = toScreen(entry);
+                bool hovered = i == hoveredPortal;
+                if (hovered || showPreviewCue)
+                {
+                    float ringPulse = 0.5f + 0.5f * Mathf.Sin(time * 5.2f + i);
+                    Color ringCol = hovered ? new Color(1f, 0.85f, 0.42f, 0.96f) : new Color(0.98f, 0.45f, 0.34f, 0.42f + ringPulse * 0.35f);
+                    vfx.DrawCrispRing(p, hovered ? 36f : 31f + ringPulse * 3f, ringCol, !hovered);
+                }
                 if (propsSheet != null)
                 {
                     vfx.DrawContactShadow(new Vector2(p.x, p.y + 13f), 58f, 20f, 0.50f);
@@ -185,8 +199,9 @@ namespace EcoGuardian
                 }
                 float pulse = 0.55f + 0.45f * Mathf.Sin(time * 4.5f);
                 var old = arrowStyle.normal.textColor;
-                arrowStyle.normal.textColor = new Color(0.98f, 0.46f, 0.32f, pulse);
-                GUI.Label(new Rect(p.x - 16, p.y - 10, 32, 24), route.points[0].y < 0 ? "▼" : "▶", arrowStyle);
+                arrowStyle.normal.textColor = hovered ? new Color(1f, 0.88f, 0.45f, 1f) : new Color(0.98f, 0.46f, 0.32f, pulse);
+                string arrow = route.points[0].y < 0 ? "▼" : route.points[0].y > 10 ? "▲" : "▶";
+                GUI.Label(new Rect(p.x - 16, p.y - 10, 32, 24), arrow, arrowStyle);
                 arrowStyle.normal.textColor = old;
             }
         }

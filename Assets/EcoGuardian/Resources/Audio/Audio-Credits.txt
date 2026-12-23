@@ -1,0 +1,52 @@
+EcoGuardian Background Audio & Ambience Credits (CC0 / Public Domain)
+====================================================================
+
+License: Creative Commons Zero (CC0 1.0 Universal)
+         http://creativecommons.org/publicdomain/zero/1.0/
+
+All tracks below may be used, modified, and distributed in personal and
+commercial projects without permission or mandatory attribution.
+
+--------------------------------------------------------------------
+Background Music & Ambience Tracks
+--------------------------------------------------------------------
+
+1. bgm_menu.ogg (3,754,646 bytes)
+   Title   : Beautiful Forest [Orchestra]
+   Author  : nene
+   Source  : https://opengameart.org/content/beautiful-forest-orchestra
+   File    : beautiful_forest_16bit_44.1khz_1.ogg
+   License : CC0 1.0 Universal
+
+2. bgm_battle.wav (661,544 bytes)
+   Title   : EcoGuardian Fantasy Battle Loop (Procedural Fallback)
+   Author  : Procedurally synthesized for EcoGuardian (D-minor / Dorian loop,
+             128 BPM, 15.00s seamless crossfade, mono 22050 Hz 16-bit PCM)
+   Note    : Synthesized cleanly after OpenGameArt download timeout on
+             fairy_adventure_bpm140.ogg.
+   License : CC0 1.0 Universal (dedicated to the public domain)
+
+3. bgm_boss.ogg (502,111 bytes)
+   Title   : Fast fight / battle music
+   Author  : Ville Nousiainen / Xythe / mutkanto
+   Source  : https://opengameart.org/content/fast-fight-battle-music
+   File    : fight.ogg
+   License : CC0 1.0 Universal
+
+4. ambience_stream.ogg (251,584 bytes)
+   Title   : wind whoosh loop
+   Author  : SketchMan3
+   Source  : https://opengameart.org/content/wind-whoosh-loop
+   File    : wind woosh loop.ogg
+   License : CC0 1.0 Universal
+   Note    : Subtle wind/air ambience blended with forest.wav during gameplay.
+
+5. forest.wav (1,058,444 bytes)
+   Title   : Original EcoGuardian ambient forest loop (kept intact)
+   Note    : Used as the primary gameplay ambience layer and safe BGM fallback.
+
+--------------------------------------------------------------------
+Sound Effects (SFX)
+--------------------------------------------------------------------
+See Kenney-Audio-License.txt in this directory for the CC0 Kenney SFX mapping
+(ui_click, tower_upgrade, tower_sell, skill_cast, boss_warning, victory, defeat).

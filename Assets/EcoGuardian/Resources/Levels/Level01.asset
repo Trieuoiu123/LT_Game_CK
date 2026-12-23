@@ -16,8 +16,7 @@ MonoBehaviour:
     index: 1
     title: Tiếng động trong rừng
     subtitle: Đánh thức những người bảo vệ đầu tiên.
-    ending: Đây chỉ là đội trinh sát. Hãy theo dòng suối, ta cảm nhận được điều bất
-      thường.
+    ending: Đây chỉ là đội trinh sát. Hãy theo dòng suối, ta cảm nhận được điều bất thường.
     routes:
     - points:
       - x: -1
@@ -25,56 +24,56 @@ MonoBehaviour:
       - x: 4
         y: 2
       - x: 4
-        y: 7
+        y: 8
       - x: 10
-        y: 7
+        y: 8
       - x: 10
-        y: 4
-      - x: 16
-        y: 4
-      - x: 16
+        y: 3
+      - x: 15
+        y: 3
+      - x: 15
         y: 5
       - x: 19
         y: 5
     pads:
     - position:
-        x: 3
+        x: 5
         y: 3
       trap: 0
       polluted: 0
     - position:
         x: 5
-        y: 6
+        y: 7
       trap: 1
       polluted: 0
     - position:
-        x: 8
-        y: 6
-      trap: 0
-      polluted: 0
-    - position:
-        x: 11
-        y: 5
-      trap: 0
-      polluted: 0
-    - position:
-        x: 13
-        y: 3
-      trap: 0
-      polluted: 0
-    - position:
-        x: 15
-        y: 5
-      trap: 1
-      polluted: 0
-    - position:
-        x: 3
-        y: 6
+        x: 9
+        y: 7
       trap: 0
       polluted: 0
     - position:
         x: 9
         y: 4
+      trap: 0
+      polluted: 0
+    - position:
+        x: 11
+        y: 4
+      trap: 0
+      polluted: 0
+    - position:
+        x: 14
+        y: 4
+      trap: 1
+      polluted: 0
+    - position:
+        x: 3
+        y: 3
+      trap: 0
+      polluted: 0
+    - position:
+        x: 11
+        y: 6
       trap: 0
       polluted: 0
     waves:

@@ -37,7 +37,7 @@ namespace EcoGuardian.Tests
                     int operation=random.Next(8);int before=s.Energy;bool success=false;
                     switch(operation){
                         case 0:case 1:success=s.Plant((TowerKind)random.Next(5),random.Next(-1,s.Level.pads.Count+1));break;
-                        case 2:if(s.Towers.Count>0)success=s.Upgrade(s.Towers[random.Next(s.Towers.Count)]);break;
+                        case 2:if(s.Towers.Count>0)success=s.Upgrade(s.Towers[random.Next(s.Towers.Count)],random.Next(2)==0?TowerBranch.PathA:TowerBranch.PathB);break;
                         case 3:if(s.Towers.Count>0)success=s.Sell(s.Towers[random.Next(s.Towers.Count)]);break;
                         case 4:success=s.Cast((Skill)random.Next(3),new V(random.Next(-2,22),random.Next(-2,13)));break;
                         case 5:success=s.Repair();break;
@@ -71,7 +71,7 @@ namespace EcoGuardian.Tests
         {
             var b=new StringBuilder();b.Append(s.State).Append('|').Append(s.Wave).Append('|').Append(s.Energy).Append('|').Append(s.Hp.ToString("R",C)).Append('|').Append(s.Elapsed.ToString("R",C)).Append('|').Append(s.PrepareLeft.ToString("R",C)).Append('|').Append(s.Kills).Append('|').Append(s.Remaining);
             foreach(float cd in s.Cooldowns)b.Append('|').Append(cd.ToString("R",C));
-            foreach(var t in s.Towers)b.Append("/t").Append(t.pad).Append(':').Append(t.kind).Append(':').Append(t.level).Append(':').Append(t.clock.ToString("R",C)).Append(':').Append(t.locked.ToString("R",C));
+            foreach(var t in s.Towers)b.Append("/t").Append(t.pad).Append(':').Append(t.kind).Append(':').Append(t.level).Append(':').Append((int)t.branch).Append(':').Append((int)t.adaptation).Append(':').Append(t.adaptationTier).Append(':').Append(t.clock.ToString("R",C)).Append(':').Append(t.locked.ToString("R",C));
             foreach(var e in s.Enemies)b.Append("/e").Append(e.id).Append(':').Append(e.hp.ToString("R",C)).Append(':').Append(e.position.x.ToString("R",C)).Append(':').Append(e.position.y.ToString("R",C)).Append(':').Append(e.slowTime.ToString("R",C)).Append(':').Append(e.poisonTime.ToString("R",C)).Append(':').Append(e.rootTime.ToString("R",C)).Append(':').Append(e.phase);
             foreach(var f in s.Fires)b.Append("/f").Append(f.position.x).Append(':').Append(f.position.y).Append(':').Append(f.warning.ToString("R",C)).Append(':').Append(f.life.ToString("R",C));
             return b.ToString();

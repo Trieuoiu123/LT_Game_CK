@@ -12,6 +12,15 @@ Dự án đã được kiểm tra và chạy thử tự động trên **Unity 20
   - Bổ sung bóng tiếp đất, vòng nâng cấp cấp 1–3, hoạt ảnh nhún/giật khi trồng/nâng/bắn, flash trúng đòn, lật hướng theo đường đi, hiệu ứng chết, chữ nổi sát thương/Sinh Khí, dòng suối Màn 2, đom đóm/lá bay và banner chuyển wave.
   - Khử cấp phát `GUIStyle` / `AudioClip` mỗi khung hình trong `GuardianGame.cs`; vẽ icon sao/băng/khiên bằng texture thủ tục thay cho ký tự Unicode dễ lỗi font.
 
+## Đã bổ sung thêm trong đợt hoàn thiện đồ án (20–23/12/2026)
+
+- **Hệ thống âm thanh CC0 hoàn chỉnh:** BGM 2 kênh A/B crossfade `1.2s` (`bgm_menu.ogg`, `bgm_battle.wav`, `bgm_boss.ogg`), ambience rừng/gió (`forest.wav`, `ambience_stream.ogg`), thanh chỉnh âm lượng lưu qua `PlayerPrefs`, cùng 13 SFX chiến đấu & giao diện (bắn theo từng loại tháp, va chạm, nổ bom, địch chết, UI click, nâng/bán, kỹ năng, cảnh báo boss, thắng/thua).
+- **5 layout bản đồ khác nhau hoàn toàn** trong `Campaign.cs` & tái tạo đồng bộ `Level01..05.asset`.
+- **Tốc độ trận `1x / 2x` (phím `F`)** & **Wave Preview** trực tiếp tại từng cổng spawn và sidebar.
+- **Nhánh tiến hóa Cấp 3 (`PathA` / `PathB`)** cho cả 5 tháp, **thống kê sát thương / hạ gục / Sinh Khí** trên từng tháp, và **Sổ tay Đại Ngàn (Bestiary)**.
+- **Độ khó Thường / Khó** (`+25%` HP địch, `-20` Sinh Khí khởi đầu, lưu huy hiệu `hardCleared`), **Chế độ Vô tận (Endless Mode)** tự sinh wave leo thang + Boss mỗi 5 wave (kèm nút tiếp tục từ thắng Chương 5 và lưu `bestEndlessWave`), và **mở sẵn cả 5 chương + Endless trên giao diện chọn màn** (vẫn giữ `SaveData.unlocked = 1` và kiểm tra khóa ở API `StartStage(int)` để giữ nguyên test cũ).
+- **Thực Vật Thích Nghi (Adaptive Flora):** cơ chế sinh thái độc bản giúp từng tháp tự tích XP theo loại địch gặp nhiều nhất, lên 3 bậc (`12 / 30 / 60` XP) và tự đổi hướng linh hoạt giữa **Phá Giáp / Phản Xạ / Kháng Nhiễu / Diệt Boss / Cộng Sinh**; hiển thị tối giản bằng thanh tiến độ trong bảng chọn tháp + chữ nổi/vòng sáng khi thích nghi (giữ sạch bản đồ).
+
 ## Các phần còn lại cần hoàn thiện trước khi phát hành
 
 - **Chơi thử và cân bằng đủ 5 màn trong Unity bởi người chơi thực tế:** Thời lượng mục tiêu 20–40 phút chưa đo thực tế. Bot chiến thuật đã thắng từng màn 1–5 trong mô phỏng lõi, nhưng chưa thay thế cảm nhận tay người chơi.

@@ -28,6 +28,7 @@ namespace EcoGuardian
 
         public void DrawTopHud(
             Simulation game,
+            int gameSpeed,
             GuardianVfx vfx,
             Palette pal,
             Styles st,
@@ -35,10 +36,18 @@ namespace EcoGuardian
             TextFn text,
             ShadowTextFn shadowText,
             DrawButtonFn btn,
+            Action onOpenBestiary,
+            Action onToggleSpeed,
             Action onPause)
         {
             shadowText(new Rect(48, 18, 520, 44), "ECO GUARDIAN", st.title, pal.ink);
-            text(new Rect(50, 68, 700, 28), "CHƯƠNG " + game.Level.index.ToString("00") + "  •  " + game.Level.title, st.subtitle, pal.gold);
+            string diffSuffix = game.Difficulty == Difficulty.Hard ? "  •  KHÓ" : "";
+            string chapterLine = game.Endless
+                ? "CHẾ ĐỘ VÔ TẬN  •  " + game.Level.title + diffSuffix
+                : "CHƯƠNG " + game.Level.index.ToString("00") + "  •  " + game.Level.title + diffSuffix;
+            text(new Rect(50, 68, 780, 28), chapterLine, st.subtitle, game.Difficulty == Difficulty.Hard ? new Color(1f, 0.56f, 0.42f) : pal.gold);
+            if (btn(new Rect(1074, 26, 136, 48), "Sổ tay")) onOpenBestiary?.Invoke();
+            if (btn(new Rect(1222, 26, 146, 48), "Tốc độ: " + gameSpeed + "x", true, gameSpeed > 1)) onToggleSpeed?.Invoke();
             if (btn(new Rect(1380, 26, 172, 48), "Tạm dừng  [Esc]")) onPause?.Invoke();
 
             // Top HUD bar with HP bar, Wave counter, Elapsed Timer pill, and Sinh Khí orb
@@ -51,7 +60,10 @@ namespace EcoGuardian
             fill(new Rect(149, 134, 146 * hpPct, 12), hpCol);
             text(new Rect(308, 125, 110, 30), Mathf.CeilToInt(game.Hp) + " / " + game.MaxHp, st.smallBold, pal.ink);
 
-            text(new Rect(434, 125, 310, 30), "WAVE " + game.Wave + " / 5   •   CÒN " + game.Remaining + " ĐỊCH", st.smallCenter, pal.ink);
+            string waveText = game.Endless
+                ? "VÔ TẬN WAVE " + game.Wave + "   •   CÒN " + game.Remaining + " ĐỊCH"
+                : "WAVE " + game.Wave + " / 5   •   CÒN " + game.Remaining + " ĐỊCH";
+            text(new Rect(434, 125, 310, 30), waveText, st.smallCenter, pal.ink);
 
             // Elapsed match timer pill moved up from bottom hint bar
             int mins = (int)(game.Elapsed / 60f);
@@ -122,7 +134,7 @@ namespace EcoGuardian
 
         public void DrawBottomHint(Styles st, TextFn text)
         {
-            text(new Rect(48, 962, 1120, 26), "Ô xanh: tháp   •   Ô vàng: Quả Nổ   •   Phím 1–5 chọn tháp   •   Q/W/E kỹ năng   •   Space bắt đầu   •   Chuột phải / Esc hủy", st.small);
+            text(new Rect(48, 962, 1120, 26), "Ô xanh: tháp   •   Ô vàng: Quả Nổ   •   Phím 1–5 chọn tháp   •   Q/W/E kỹ năng   •   F tốc độ 1x/2x   •   Space bắt đầu   •   Esc hủy", st.small);
         }
 
         public void DrawSidebar(
@@ -131,6 +143,7 @@ namespace EcoGuardian
             int skill,
             string[] towerNames,
             string[] skillNames,
+            string nextWaveSummary,
             GuardianVfx vfx,
             Palette pal,
             Styles st,
@@ -140,7 +153,7 @@ namespace EcoGuardian
             Action onStartWave,
             Action onRepair,
             Action<Tower> onCyclePriority,
-            Action<Tower> onUpgrade,
+            Action<Tower, TowerBranch> onUpgrade,
             Action<Tower> onSell,
             Action<int> onSkill)
         {
@@ -166,36 +179,77 @@ namespace EcoGuardian
 
             if (game.State == Phase.Prepare)
             {
-                text(new Rect(x + 16, 372, 320, 26), "Đợt tiếp theo tự động sau: " + Mathf.CeilToInt(game.PrepareLeft) + " giây", st.small, pal.gold);
-                if (btn(new Rect(x + 14, 406, 324, 52), game.Wave == 0 ? "Bắt đầu wave 1" : "Bắt đầu sớm  +10", true, true))
+                text(new Rect(x + 16, 362, 320, 22), "Đợt tiếp theo tự động sau: " + Mathf.CeilToInt(game.PrepareLeft) + " giây", st.small, pal.gold);
+                if (!string.IsNullOrEmpty(nextWaveSummary))
+                    text(new Rect(x + 16, 384, 320, 20), "Đợt tới: " + nextWaveSummary, st.badge, pal.mint);
+                if (btn(new Rect(x + 14, 410, 324, 48), game.Wave == 0 ? "Bắt đầu wave 1" : "Bắt đầu sớm  +10", true, true))
                     onStartWave?.Invoke();
-                if (btn(new Rect(x + 14, 468, 324, 42), "Sửa Cây Mẹ +15 HP  •  60", !game.Repaired && game.Hp < game.MaxHp && game.Energy >= 60))
+                if (btn(new Rect(x + 14, 466, 324, 38), "Sửa Cây Mẹ +15 HP  •  60", !game.Repaired && game.Hp < game.MaxHp && game.Energy >= 60))
                     onRepair?.Invoke();
             }
             else if (selected == null)
             {
-                text(new Rect(x + 16, 376, 320, 60), "Nhấp vào một tháp trên bản đồ để nâng cấp, đổi ưu tiên hoặc bán.", st.small);
+                text(new Rect(x + 16, 376, 320, 60), "Nhấp vào một tháp trên bản đồ để nâng cấp, tiến hóa, đổi ưu tiên hoặc bán.", st.small);
             }
 
             if (selected != null)
             {
                 var t = selected;
-                vfx.DrawRoundedBox(new Rect(x + 14, 522, 324, 240), new Color(0.08f, 0.20f, 0.17f, 0.96f), pal.mint, 1.5f);
-                text(new Rect(x + 26, 534, 300, 30), towerNames[(int)t.kind] + "  •  Cấp " + t.level, st.label, pal.mint);
-                string stats = t.kind == TowerKind.Bloom
-                    ? "Tạo " + new[] { 15, 20, 30 }[t.level - 1] + " Sinh Khí / 10 giây" + (t.level < 3 ? "\nNâng cấp -> " + new[] { 15, 20, 30 }[t.level] + " Sinh Khí" : "")
-                    : "Sát thương: " + game.DamageValue(t).ToString("0.#") + "  •  Tầm: " + game.Range(t) + "\nChu kỳ: " + game.Interval(t).ToString("0.0") + " giây";
-                text(new Rect(x + 26, 568, 300, 54), stats, st.small, pal.ink);
+                string evoSuffix = t.level == 3 && t.branch != TowerBranch.None
+                    ? " (" + Rules.BranchName[(int)t.kind, (int)t.branch - 1] + ")"
+                    : "";
+                Color borderCol = t.level == 3 && t.branch == TowerBranch.PathB ? new Color(0.52f, 0.90f, 1f) : pal.mint;
+                vfx.DrawRoundedBox(new Rect(x + 14, 498, 324, 272), new Color(0.08f, 0.20f, 0.17f, 0.96f), borderCol, 1.5f);
+                text(new Rect(x + 24, 505, 304, 24), towerNames[(int)t.kind] + " • Cấp " + t.level + evoSuffix, st.smallBold, borderCol);
 
-                if (btn(new Rect(x + 26, 632, 300, 38), "Ưu tiên: " + new[] { "Gần cây", "Gần nhất", "Máu cao" }[(int)t.priority], t.kind != TowerKind.Bloom && t.kind != TowerKind.Bomb))
+                string stats = t.kind == TowerKind.Bloom
+                    ? "Tạo " + game.BloomHarvestAmount(t) + " Sinh Khí / 10s" + (t.level == 3 && t.branch == TowerBranch.PathB ? " (+15% tốc bắn)" : "")
+                    : "ST: " + game.DamageValue(t).ToString("0.#") + "  •  Tầm: " + game.Range(t).ToString("0.#") + "  •  " + game.Interval(t).ToString("0.0") + "s";
+                text(new Rect(x + 24, 529, 304, 20), stats, st.small, pal.ink);
+
+                string perf = t.kind == TowerKind.Bloom
+                    ? "Đã tạo: +" + t.energyProduced + " Sinh Khí"
+                    : "Tổng ST: " + Mathf.RoundToInt(t.totalDamage) + "   •   Hạ: " + t.kills;
+                text(new Rect(x + 24, 549, 304, 18), perf, st.smallBold, pal.gold);
+
+                // Minimalist Adaptive Flora status & XP progress bar inside selected tower panel
+                float curXp = t.AdaptationProgress();
+                float nextXp = t.NextAdaptationThreshold();
+                float adaptPct = t.adaptationTier >= 3 ? 1f : Mathf.Clamp01(curXp / Mathf.Max(1f, nextXp));
+                Color adaptCol = t.adaptationTier >= 3 ? pal.gold : new Color(0.46f, 0.96f, 0.84f);
+                string adaptTitle = t.adaptationTier > 0
+                    ? "Thích nghi: " + Rules.AdaptationName[(int)t.adaptation] + " " + Rules.AdaptationRoman(t.adaptationTier) + " (" + Rules.AdaptationBonusText(t.adaptation, t.adaptationTier) + ")"
+                    : "Thích nghi: " + Rules.AdaptationBonusText(AdaptationKind.None, 0) + " (" + Mathf.FloorToInt(curXp) + "/" + Mathf.RoundToInt(nextXp) + ")";
+                text(new Rect(x + 24, 569, 304, 16), adaptTitle, st.badge, adaptCol);
+                fill(new Rect(x + 24, 587, 304, 6), new Color(0.03f, 0.08f, 0.07f));
+                if (adaptPct > 0f) fill(new Rect(x + 24, 587, 304 * adaptPct, 6), adaptCol);
+
+                if (btn(new Rect(x + 24, 598, 304, 30), "Ưu tiên: " + new[] { "Gần cây", "Gần nhất", "Máu cao" }[(int)t.priority], t.kind != TowerKind.Bloom && t.kind != TowerKind.Bomb))
                     onCyclePriority?.Invoke(t);
 
-                string upLabel = t.level == 3 ? "Đã tối đa" : "Nâng cấp • " + Rules.Upgrade[(int)t.kind, t.level - 1];
-                if (btn(new Rect(x + 26, 680, 178, 44), upLabel, t.level < 3 && game.Energy >= Rules.Upgrade[(int)t.kind, Math.Min(1, t.level - 1)], true))
-                    onUpgrade?.Invoke(t);
-
-                if (btn(new Rect(x + 212, 680, 114, 44), "Bán +" + (int)(t.spent * 0.6f), game.Tutorial >= 4))
-                    onSell?.Invoke(t);
+                if (t.level == 2)
+                {
+                    int upCost = Rules.Upgrade[(int)t.kind, 1];
+                    bool canEvo = game.Energy >= upCost;
+                    text(new Rect(x + 24, 632, 304, 18), "TIẾN HÓA CẤP 3  •  " + upCost + " SINH KHÍ", st.badge, pal.gold);
+                    if (btn(new Rect(x + 24, 652, 148, 36), "A: " + Rules.BranchName[(int)t.kind, 0], canEvo, canEvo))
+                        onUpgrade?.Invoke(t, TowerBranch.PathA);
+                    if (btn(new Rect(x + 180, 652, 148, 36), "B: " + Rules.BranchName[(int)t.kind, 1], canEvo, false))
+                        onUpgrade?.Invoke(t, TowerBranch.PathB);
+                    text(new Rect(x + 24, 690, 148, 28), Rules.BranchDesc[(int)t.kind, 0], st.badge, pal.muted);
+                    text(new Rect(x + 180, 690, 148, 28), Rules.BranchDesc[(int)t.kind, 1], st.badge, pal.muted);
+                    if (btn(new Rect(x + 24, 724, 304, 34), "Bán +" + (int)(t.spent * 0.6f), game.Tutorial >= 4))
+                        onSell?.Invoke(t);
+                }
+                else
+                {
+                    string upLabel = t.level == 3 ? "Đã tiến hóa tối đa" : "Nâng cấp • " + Rules.Upgrade[(int)t.kind, t.level - 1];
+                    bool canUp = t.level < 3 && game.Energy >= Rules.Upgrade[(int)t.kind, Math.Min(1, t.level - 1)];
+                    if (btn(new Rect(x + 24, 646, 182, 46), upLabel, canUp, canUp))
+                        onUpgrade?.Invoke(t, TowerBranch.None);
+                    if (btn(new Rect(x + 214, 646, 114, 46), "Bán +" + (int)(t.spent * 0.6f), game.Tutorial >= 4))
+                        onSell?.Invoke(t);
+                }
             }
 
             text(new Rect(x + 16, 774, 320, 24), "KỸ NĂNG CỦA AN", st.smallBold, pal.gold);

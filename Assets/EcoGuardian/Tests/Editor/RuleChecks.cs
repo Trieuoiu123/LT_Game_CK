@@ -62,6 +62,65 @@ namespace EcoGuardian.Tests
             s=Game(5);s.StartWave();titan=s.Spawn(EnemyKind.Titan,0);Advance(s,12.1f);Check(titan.summons==1,"Titan phase one summons every twelve seconds",log);int population=s.Enemies.Count;s.Damage(titan,10000);Advance(s,.1f);Check(titan.removed&&s.State==Phase.Combat&&s.Remaining>0,"Boss death leaves existing support alive",log);
             // Validate that expiry really removes strong effects rather than retaining them forever.
             s=Game(2);s.StartWave();e=s.Spawn(EnemyKind.Lumber,0);e.Slow(.4f,1);e.Poison(5,1);Advance(s,1.1f);Check(e.slow==0&&e.poison==0&&e.slowTime==0&&e.poisonTime==0,"Slow and poison expire",log);
+            // Verify all 5 stages have genuinely distinct route layouts.
+            var layoutKeys=new System.Collections.Generic.HashSet<string>();
+            for(int level=1;level<=5;level++){
+                var l=Campaign.Create(level);
+                var sb=new System.Text.StringBuilder();
+                foreach(var r in l.routes){foreach(var p in r.points)sb.Append(p.x).Append(',').Append(p.y).Append(';');sb.Append('|');}
+                Check(layoutKeys.Add(sb.ToString()),"Unique map layout level "+level,log);
+            }
+            // Verify Tier-3 branching specializations and tower combat statistics.
+            s=Game(5);s.StartWave();int p0=Pad(s);int p1=-1;for(int i=0;i<s.Level.pads.Count;i++){if(i!=p0&&!s.Level.pads[i].trap&&!s.Level.pads[i].polluted){p1=i;break;}}
+            // Upgrade Thorn A (armor pierce) and test on armored Bulldozer.
+            s=new Simulation(Campaign.Create(5),new SaveData{stars=new[]{3,3,3,3,3}});s.Plant(TowerKind.Thorn,p0);s.Plant(TowerKind.Thorn,p1);s.StartWave();
+            var tA=s.Towers[0];var tB=s.Towers[1];
+            // Give enough energy naturally by clearing wave? Use fresh combat and earn via kills:
+            s.Damage(s.Spawn(EnemyKind.Titan,0),10000);s.Damage(s.Spawn(EnemyKind.Titan,0),10000);s.Damage(s.Spawn(EnemyKind.Titan,0),10000);
+            Check(s.Upgrade(tA)&&s.Upgrade(tA,TowerBranch.PathA)&&tA.branch==TowerBranch.PathA,"Thorn evolves to PathA",log);
+            Check(s.Upgrade(tB)&&s.Upgrade(tB,TowerBranch.PathB)&&tB.branch==TowerBranch.PathB,"Thorn evolves to PathB",log);
+            Check(s.DamageValue(tB)<s.DamageValue(tA),"Thorn PathB trades per-hit dmg for multi-target",log);
+            var targetArmor=s.Spawn(EnemyKind.Bulldozer,0);s.Damage(targetArmor,50,false,tA);Check(tA.totalDamage>34&&tA.totalDamage<36,"Tower tracks actual damage dealt",log);
+            var bmb=new Tower{kind=TowerKind.Bomb,level=3,branch=TowerBranch.PathB};var bma=new Tower{kind=TowerKind.Bomb,level=3,branch=TowerBranch.PathA};
+            Check(s.Interval(bmb)<s.Interval(bma)&&s.DamageValue(bma)>s.DamageValue(bmb),"Bomb PathA/PathB trade damage vs speed",log);
+            var blm=new Tower{kind=TowerKind.Bloom,level=3,branch=TowerBranch.PathB};var bla=new Tower{kind=TowerKind.Bloom,level=3,branch=TowerBranch.PathA};
+            Check(s.BloomHarvestAmount(bla)==35&&s.BloomHarvestAmount(blm)==24,"Bloom PathA/PathB harvest values",log);
+            // Verify Hard mode (-20 starting energy, +25% enemy HP, records hardCleared badge).
+            var hardSave=new SaveData();var hs=new Simulation(Campaign.Create(2),hardSave,42,Difficulty.Hard);
+            Check(hs.Energy==130,"Hard mode reduces starting energy by 20",log);
+            hs.StartWave();var hEnemy=hs.Spawn(EnemyKind.Lumber,0);
+            Check(Math.Abs(hEnemy.maxHp-100f)<.01f,"Hard mode boosts enemy HP by 25 percent",log);
+            for(int i=0;i<20000&&hs.State!=Phase.Victory;i++){if(hs.State==Phase.Prepare)hs.StartWave();hs.Tick(.1f);foreach(var en in hs.Enemies.ToArray())hs.Damage(en,100000);}
+            Check(hs.State==Phase.Victory&&hardSave.hardCleared[1],"Hard victory records hardCleared badge",log);
+            // Verify Endless mode continuation from Stage 5 victory and wave 6+ / boss generation.
+            var endSave=new SaveData();var es=new Simulation(Campaign.Create(5),endSave,42);
+            es.Plant(TowerKind.Thorn,Pad(es));
+            for(int i=0;i<20000&&es.State!=Phase.Victory;i++){if(es.State==Phase.Prepare)es.StartWave();es.Tick(.1f);foreach(var en in es.Enemies.ToArray())es.Damage(en,100000);}
+            Check(es.ContinueEndless()&&es.Endless&&es.State==Phase.Prepare&&es.Towers.Count==1,"ContinueEndless keeps towers from Stage 5 victory",log);
+            Check(es.StartWave()&&es.Wave==6&&es.Remaining>0,"Endless starts wave 6+",log);
+            Check(es.IsBossWave(10)&&es.GetWaveDefinition(10).groups.Exists(g=>g.kind==EnemyKind.Titan),"Endless wave 10 spawns Titan boss",log);
+            for(int i=0;i<5000&&es.State==Phase.Combat;i++){es.Tick(.1f);foreach(var en in es.Enemies.ToArray())es.Damage(en,100000);}
+            Check(es.State==Phase.Prepare&&endSave.bestEndlessWave>=6,"Endless clear updates bestEndlessWave",log);
+            // Verify Adaptive Flora evolves, shifts dynamically, and applies real bonuses.
+            var af=Game(5);af.Plant(TowerKind.Thorn,Pad(af));af.StartWave();var at=af.Towers[0];
+            float baseRange=af.Range(at);
+            for(int i=0;i<6;i++)af.Damage(af.Spawn(EnemyKind.Scout,0),10,false,at);
+            Check(at.adaptation==AdaptationKind.QuickReflex&&at.adaptationTier==1&&af.Range(at)>baseRange,"Tower adapts QuickReflex from Scouts and gains range",log);
+            // Fighting several Bulldozers shifts dominant adaptation to ArmorBreaker!
+            for(int i=0;i<3;i++)af.Damage(af.Spawn(EnemyKind.Bulldozer,0),10,false,at);
+            Check(at.adaptation==AdaptationKind.ArmorBreaker&&at.adaptationTier>=1,"Tower dynamically shifts adaptation to ArmorBreaker",log);
+            var bull=af.Spawn(EnemyKind.Bulldozer,0);float hpBefore=bull.hp;af.Damage(bull,100,false,at);
+            Check((hpBefore-bull.hp)>75f,"ArmorBreaker bypasses armor and boosts armored damage",log);
+            // BossSlayer test
+            var bf=Game(5);bf.Plant(TowerKind.Thorn,Pad(bf));bf.StartWave();var bt=bf.Towers[0];
+            for(int i=0;i<2;i++)bf.Damage(bf.Spawn(EnemyKind.Titan,0),10,false,bt);
+            Check(bt.adaptation==AdaptationKind.BossSlayer&&bt.adaptationTier==1,"Tower adapts BossSlayer against Titan",log);
+            var bossTarget=bf.Spawn(EnemyKind.Titan,0);float bhp=bossTarget.hp;bf.Damage(bossTarget,100,false,bt);
+            Check(Math.Abs((bhp-bossTarget.hp)-112f)<.05f,"BossSlayer boosts Boss damage by 12 percent at Tier 1",log);
+            // Bloom passive Symbiosis adaptation
+            var fl=Game(5);fl.Plant(TowerKind.Bloom,Pad(fl));fl.StartWave();var ft=fl.Towers[0];
+            Advance(fl,21f);
+            Check(ft.adaptation==AdaptationKind.Symbiosis&&ft.adaptationTier>=1&&fl.BloomHarvestAmount(ft)>=18,"Bloom passively adapts Symbiosis and boosts energy harvest",log);
             var retry=Game(2);Check(retry.Enemies.Count==0&&retry.Towers.Count==0&&retry.Wave==0&&retry.Cooldowns[0]==0&&retry.Energy==150,"Retry starts with clean runtime state",log);
             return checks;
         }

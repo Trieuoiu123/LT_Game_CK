@@ -16,140 +16,133 @@ MonoBehaviour:
     index: 5
     title: Trái tim Đại Ngàn
     subtitle: Cây Mẹ đang gọi. Hãy chặn Titan Lumber-X.
-    ending: Đại Ngàn đã sống qua đêm nay. Ngày mai, chúng ta sẽ trồng lại những gì đã
-      mất.
+    ending: Đại Ngàn đã sống qua đêm nay. Ngày mai, chúng ta sẽ trồng lại những gì đã mất.
     routes:
     - points:
       - x: -1
+        y: 5
+      - x: 3
+        y: 5
+      - x: 3
         y: 2
-      - x: 4
+      - x: 9
         y: 2
-      - x: 4
-        y: 7
-      - x: 10
-        y: 7
-      - x: 10
-        y: 4
-      - x: 16
-        y: 4
-      - x: 16
+      - x: 9
+        y: 8
+      - x: 15
+        y: 8
+      - x: 15
         y: 5
       - x: 19
         y: 5
     - points:
-      - x: -1
-        y: 9
-      - x: 7
-        y: 9
-      - x: 7
-        y: 7
-      - x: 10
-        y: 7
-      - x: 10
-        y: 4
-      - x: 16
-        y: 4
-      - x: 16
-        y: 5
-      - x: 19
-        y: 5
-    - points:
-      - x: 8
+      - x: 6
         y: -1
-      - x: 8
+      - x: 6
         y: 2
-      - x: 4
+      - x: 9
         y: 2
-      - x: 4
-        y: 7
-      - x: 10
-        y: 7
-      - x: 10
-        y: 4
-      - x: 16
-        y: 4
-      - x: 16
+      - x: 9
+        y: 8
+      - x: 15
+        y: 8
+      - x: 15
+        y: 5
+      - x: 19
+        y: 5
+    - points:
+      - x: 6
+        y: 11
+      - x: 6
+        y: 9
+      - x: 9
+        y: 9
+      - x: 9
+        y: 8
+      - x: 15
+        y: 8
+      - x: 15
         y: 5
       - x: 19
         y: 5
     pads:
     - position:
-        x: 3
+        x: 8
         y: 3
       trap: 0
       polluted: 0
     - position:
-        x: 5
-        y: 6
+        x: 10
+        y: 3
       trap: 1
       polluted: 0
     - position:
         x: 8
-        y: 6
-      trap: 0
-      polluted: 0
-    - position:
-        x: 11
         y: 5
       trap: 0
       polluted: 0
     - position:
-        x: 13
+        x: 10
+        y: 5
+      trap: 0
+      polluted: 0
+    - position:
+        x: 8
+        y: 7
+      trap: 0
+      polluted: 0
+    - position:
+        x: 10
+        y: 7
+      trap: 1
+      polluted: 0
+    - position:
+        x: 14
+        y: 7
+      trap: 0
+      polluted: 0
+    - position:
+        x: 14
+        y: 6
+      trap: 0
+      polluted: 0
+    - position:
+        x: 4
         y: 3
       trap: 0
       polluted: 0
     - position:
-        x: 15
-        y: 5
-      trap: 1
-      polluted: 0
-    - position:
-        x: 3
-        y: 6
-      trap: 0
-      polluted: 0
-    - position:
-        x: 9
+        x: 4
         y: 4
       trap: 0
       polluted: 0
     - position:
-        x: 6
-        y: 8
-      trap: 0
-      polluted: 0
-    - position:
-        x: 9
-        y: 8
-      trap: 0
-      polluted: 0
-    - position:
-        x: 1
-        y: 8
-      trap: 0
-      polluted: 0
-    - position:
-        x: 6
+        x: 7
         y: 3
+      trap: 0
+      polluted: 0
+    - position:
+        x: 12
+        y: 7
+      trap: 0
+      polluted: 0
+    - position:
+        x: 16
+        y: 6
+      trap: 0
+      polluted: 0
+    - position:
+        x: 16
+        y: 4
       trap: 0
       polluted: 0
     - position:
         x: 7
-        y: 1
+        y: 7
       trap: 0
       polluted: 0
     - position:
-        x: 11
-        y: 3
-      trap: 0
-      polluted: 0
-    - position:
-        x: 15
-        y: 3
-      trap: 0
-      polluted: 0
-    - position:
-        x: 17
+        x: 2
         y: 4
       trap: 0
       polluted: 0

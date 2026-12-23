@@ -60,6 +60,7 @@ namespace EcoGuardian
 
         readonly Dictionary<int, int> prevShots = new Dictionary<int, int>();
         readonly Dictionary<int, int> prevLevels = new Dictionary<int, int>();
+        readonly Dictionary<int, int> prevAdaptKey = new Dictionary<int, int>();
         readonly Dictionary<int, float> plantAnim = new Dictionary<int, float>();
         readonly Dictionary<int, float> shotAnim = new Dictionary<int, float>();
         readonly Dictionary<int, V> shotTarget = new Dictionary<int, V>();
@@ -93,6 +94,7 @@ namespace EcoGuardian
         {
             prevShots.Clear();
             prevLevels.Clear();
+            prevAdaptKey.Clear();
             plantAnim.Clear();
             shotAnim.Clear();
             shotTarget.Clear();
@@ -240,10 +242,20 @@ namespace EcoGuardian
             {
                 prevWave = sim.Wave;
                 waveBannerStart = uiTime;
-                waveBannerTitle = "ĐỢT TẤN CÔNG " + sim.Wave + " / 5";
-                waveBannerSub = sim.Wave == 5
-                    ? (sim.Level.index == 5 ? "CẢNH BÁO: TITAN LUMBER-X TIẾN VÀO RỪNG!" : "Đợt cuối cùng • Giữ vững phòng tuyến!")
-                    : "Bảo vệ Cây Mẹ • " + sim.Remaining + " mục tiêu";
+                if (sim.Endless)
+                {
+                    waveBannerTitle = "VÔ TẬN • ĐỢT " + sim.Wave;
+                    waveBannerSub = sim.Wave % 5 == 0
+                        ? "CẢNH BÁO: ĐỢT BOSS VÔ TẬN!"
+                        : "Bảo vệ Cây Mẹ • " + sim.Remaining + " mục tiêu";
+                }
+                else
+                {
+                    waveBannerTitle = "ĐỢT TẤN CÔNG " + sim.Wave + " / 5";
+                    waveBannerSub = sim.Wave == 5
+                        ? (sim.Level.index == 5 ? "CẢNH BÁO: TITAN LUMBER-X TIẾN VÀO RỪNG!" : "Đợt cuối cùng • Giữ vững phòng tuyến!")
+                        : "Bảo vệ Cây Mẹ • " + sim.Remaining + " mục tiêu";
+                }
             }
 
             var activePads = new HashSet<int>();
@@ -255,6 +267,7 @@ namespace EcoGuardian
                     plantAnim[t.pad] = simTime;
                     prevLevels[t.pad] = t.level;
                     prevShots[t.pad] = t.shots;
+                    prevAdaptKey[t.pad] = ((int)t.adaptation << 4) | t.adaptationTier;
                     bursts.Add(new Burst { pad = t.pad, kind = 30, from = sim.Level.pads[t.pad].position, to = sim.Level.pads[t.pad].position, born = simTime, duration = 0.45f, seed = t.pad * 13 });
                 }
                 else
@@ -267,6 +280,15 @@ namespace EcoGuardian
                         popups.Add(new Popup { pos = new V(p.x, p.y - 0.55f), text = "CẤP " + t.level + "!", color = new Color(0.98f, 0.85f, 0.45f), born = simTime, duration = 0.95f });
                         bursts.Add(new Burst { pad = t.pad, kind = 31, from = p, to = p, born = simTime, duration = 0.5f, seed = t.level * 29 + t.pad });
                     }
+                    int adaptKey = ((int)t.adaptation << 4) | t.adaptationTier;
+                    if (prevAdaptKey.TryGetValue(t.pad, out int oldAdapt) && t.adaptationTier > 0 && adaptKey != oldAdapt)
+                    {
+                        var p = sim.Level.pads[t.pad].position;
+                        string label = "THÍCH NGHI: " + Rules.AdaptationName[(int)t.adaptation].ToUpper() + " " + Rules.AdaptationRoman(t.adaptationTier) + "!";
+                        popups.Add(new Popup { pos = new V(p.x, p.y - 0.78f), text = label, color = new Color(0.48f, 0.96f, 0.84f), born = simTime, duration = 1.25f });
+                        bursts.Add(new Burst { pad = t.pad, kind = 32, from = p, to = p, born = simTime, duration = 0.65f, seed = adaptKey });
+                    }
+                    prevAdaptKey[t.pad] = adaptKey;
                     int oldShots = prevShots.TryGetValue(t.pad, out int sVal) ? sVal : 0;
                     prevShots[t.pad] = t.shots;
                     if (t.shots > oldShots && t.kind != TowerKind.Bloom)
@@ -279,7 +301,7 @@ namespace EcoGuardian
             // Cleanup sold/removed towers
             var toRemovePads = new List<int>();
             foreach (int p in prevLevels.Keys) if (!activePads.Contains(p)) toRemovePads.Add(p);
-            foreach (int p in toRemovePads) { prevLevels.Remove(p); prevShots.Remove(p); plantAnim.Remove(p); shotAnim.Remove(p); shotTarget.Remove(p); bloomAnim.Remove(p); }
+            foreach (int p in toRemovePads) { prevLevels.Remove(p); prevShots.Remove(p); prevAdaptKey.Remove(p); plantAnim.Remove(p); shotAnim.Remove(p); shotTarget.Remove(p); bloomAnim.Remove(p); }
 
             // Consume new simulation Fx events once
             foreach (var fx in sim.Effects)
@@ -571,13 +593,17 @@ namespace EcoGuardian
                 float age = simTime - b.born;
                 if (age < 0 || age > b.duration) continue;
 
-                // Plant / Upgrade leaf-gold burst
-                if (b.kind == 30 || b.kind == 31)
+                // Plant / Upgrade / Adaptation leaf-gold-cyan burst
+                if (b.kind == 30 || b.kind == 31 || b.kind == 32)
                 {
                     float t = age / b.duration;
                     var p = toScreen(b.from);
-                    Color c = b.kind == 31 ? new Color(0.98f, 0.84f, 0.42f, 1f - t) : new Color(0.55f, 0.92f, 0.65f, 1f - t);
-                    DrawCrispRing(p, (0.3f + t * 0.7f) * cell, c, false);
+                    Color c = b.kind == 32 ? new Color(0.46f, 0.96f, 0.84f, 1f - t)
+                            : b.kind == 31 ? new Color(0.98f, 0.84f, 0.42f, 1f - t)
+                            : new Color(0.55f, 0.92f, 0.65f, 1f - t);
+                    DrawCrispRing(p, (0.3f + t * (b.kind == 32 ? 1.05f : 0.7f)) * cell, c, false);
+                    if (b.kind == 32)
+                        DrawCrispRing(p, (0.15f + t * 0.65f) * cell, new Color(0.98f, 0.92f, 0.62f, (1f - t) * 0.85f), true);
                     continue;
                 }
 

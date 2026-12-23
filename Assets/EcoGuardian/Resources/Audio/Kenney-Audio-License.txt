@@ -1,0 +1,42 @@
+
+	EcoGuardian Audio Assets (CC0 1.0 Universal)
+
+	by  Kenney Vleugels (Kenney.nl)
+
+			------------------------------
+
+	License (Creative Commons Zero, CC0 1.0 Universal)
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	You may use, modify, and distribute these assets in personal and
+	commercial projects without permission or attribution.
+	Credit (Kenney or www.kenney.nl) would be nice but is not mandatory.
+
+			------------------------------
+
+	Packs used (via public CC0 mirror https://github.com/Mcamento8/open-game-sfx-index):
+	- Interface Sounds : https://kenney.nl/assets/interface-sounds
+	- RPG Audio        : https://kenney.nl/assets/rpg-audio
+	- Impact Sounds    : https://kenney.nl/assets/impact-sounds
+	- Sci-Fi Sounds    : https://kenney.nl/assets/sci-fi-sounds
+	- Music Jingles    : https://kenney.nl/assets/music-jingles
+
+	File mapping:
+	- ui_click.ogg       <- interface-sounds / click_003.ogg
+	- tower_upgrade.ogg  <- interface-sounds / confirmation_002.ogg
+	- tower_sell.ogg     <- rpg-audio        / handleCoins.ogg
+	- skill_cast.ogg     <- rpg-audio        / clothBelt2.ogg
+	- boss_warning.ogg   <- impact-sounds    / impactBell_heavy_000.ogg
+	- victory.ogg        <- music-jingles    / jingles_PIZZI10.ogg
+	- defeat.ogg         <- music-jingles    / jingles_PIZZI07.ogg
+	- shoot_thorn.ogg    <- rpg-audio        / knifeSlice.ogg
+	- shoot_frost.ogg    <- interface-sounds / glass_004.ogg
+	- shoot_poison.ogg   <- sci-fi-sounds    / slime_000.ogg
+	- proj_hit.ogg       <- impact-sounds    / impactPunch_medium_001.ogg
+	- bomb_explode.ogg   <- sci-fi-sounds    / explosionCrunch_000.ogg
+	- enemy_die.ogg      <- impact-sounds    / impactMetal_medium_002.ogg
+
+			------------------------------
+
+	Donate:   http://support.kenney.nl
+	Request:  http://request.kenney.nl
